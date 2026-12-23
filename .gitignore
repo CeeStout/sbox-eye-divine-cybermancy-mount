@@ -25,10 +25,7 @@ launchSettings.json
 /extracted/
 /converted/
 /cache/
-/reports/*.json
 eye-diagnostics.md
-/reports/*.txt
-!/reports/.gitkeep
 
 # Machine-specific paths
 local.settings.json
