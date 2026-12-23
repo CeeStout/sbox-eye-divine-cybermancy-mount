@@ -156,15 +156,27 @@ var report = await EyeMount.Diagnostics.MountDiagnostics.RunAsync( sample: 300, 
 ```
 
 Samples are an even spread over the sorted list, so runs are repeatable. Everything loaded stays cached,
-so large runs should be split by category with a remount in between. That's how the numbers in
-[COMPATIBILITY.md](../COMPATIBILITY.md) were collected.
+so large runs should be split by category with a remount in between.
+
+## Building
+
+`Build.bat` runs `tools/mount.ps1 -Action Build`. It finds s&box through Steam's registry keys and library
+folders and runs the engine's `bin/managed/ProjectBuild.exe --project .sbproj --out build/EYE`, which writes
+`package.local.eye.dll`. s&box loads every DLL in `<s&box>/mounts/<folder>/` at startup, so `Install.bat`
+copies `build/EYE` (or the `EYE` folder of a release zip) there and `Uninstall.bat` removes it. Both refuse
+while s&box is running, since the DLL is locked; `-IgnoreRunning` skips that check. Pass `-SboxPath` (or a
+folder argument to the batch files) if detection fails.
+
+`tools/mount.ps1 -Action Package -Version v0.1.0` (after a build) writes `dist/sbox-eye-divine-cybermancy-mount-v0.1.0.zip`.
+It contains `EYE/package.local.eye.dll`, `Install.bat`, `Uninstall.bat`, `tools/mount.ps1`,
+`README.md` and `LICENSE`.
 
 ## Testing changes
 
 1. Open the project in the editor with the game installed. The `eye` compiler must build with no errors.
 2. Disable and enable the mount to pick up loader changes. Resources that are already loaded stay cached
    until then, including failures.
-3. Run `eye_diagnostics` for the categories you touched and compare against COMPATIBILITY.md.
+3. Run `eye_diagnostics` for the categories you touched and compare against a run from before your change.
 4. For visual changes, open the content: drop models into a scene, and open maps such as
    `mount://eye/maps/tm_xeno.bsp.scene` (small, outdoor, displacements) and
    `mount://eye/maps/br_marsarena.bsp.scene` (3D skybox, brush entities).

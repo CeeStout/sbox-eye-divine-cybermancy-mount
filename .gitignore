@@ -32,3 +32,10 @@ eye-diagnostics.md
 
 # Machine-specific paths
 local.settings.json
+
+# Mount builds and release zips
+/build/
+/dist/
+
+# Kept locally, not published
+COMPATIBILITY.md

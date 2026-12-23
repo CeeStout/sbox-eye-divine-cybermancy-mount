@@ -4,7 +4,7 @@
 
 Each listed behavior is partial. The label identifies the conversion or runtime code path. It does not certify every flag, input or instance. Host events forward map requests to the parent game. They have no built-in economy, save or level-transition behavior. State and host data entries do not imply a rendered or gameplay effect. All records remain available through `ReadMapEntities`.
 
-Regenerate the counts with [EntityInventory.cs](tests/EntityInventory.cs). See [the compatibility report](../COMPATIBILITY.md) for play tests.
+Regenerate the counts with [EntityInventory.cs](tests/EntityInventory.cs).
 
 | Class | Records | Mount behavior |
 |---|---:|---|
