@@ -1,0 +1,407 @@
+using System;
+using EyeMount.Entities;
+using EyeMount.Formats.Mdl;
+using Sandbox.Npcs;
+using Sandbox.Npcs.Layers;
+
+namespace EyeMount.Loaders;
+
+/// <summary>Shared pieces of the entity prefab loaders.</summary>
+internal abstract class EntityPrefabLoader : ResourceLoader<EyeGameMount>
+{
+	PrefabFile prefab;
+
+	protected abstract string Category { get; }
+	protected abstract PrefabFile Build();
+
+	protected sealed override object Load()
+	{
+		var timer = System.Diagnostics.Stopwatch.StartNew();
+		try
+		{
+			prefab = Build();
+			Host.Report.Time( Category, timer.Elapsed.TotalMilliseconds );
+			if ( prefab is null ) return Host.Report.Fail<PrefabFile>( Category, Path, "nothing to build", null );
+			Host.Report.Success( Category );
+			return prefab;
+		}
+		catch ( Exception e )
+		{
+			return Host.Report.Fail<PrefabFile>( Category, Path, e.Message, null );
+		}
+	}
+
+	protected override void Shutdown()
+	{
+		PrefabBuilder.Destroy( prefab );
+		prefab = null;
+	}
+
+	protected string MountPath( string relative ) => $"mount://{Host.Ident}/{relative}";
+
+	protected Model LoadModel( string mdlPath )
+	{
+		var model = Model.Load( MountPath( Content.GameContent.Normalize( mdlPath ) + ".vmdl" ) );
+		return model is null || model.IsError ? null : model;
+	}
+
+	/// <summary>A sound script entry as an embedded sound event, or null when the game has no such entry or none of its waves.</summary>
+	protected SoundEvent Sound( string name )
+	{
+		if ( string.IsNullOrWhiteSpace( name ) || Host.SoundScripts is null || !Host.SoundScripts.Sounds.TryGetValue( name, out var script ) ) return null;
+		var sound = SoundEventLoader.Build( Host, script.Waves, script.Volume, script.Pitch, script.SoundLevel );
+		return sound is null ? null : MapLoader.Embed( sound );
+	}
+
+	protected SoundEvent FirstSound( params string[] names )
+	{
+		foreach ( var name in names )
+			if ( Sound( name ) is { } sound ) return sound;
+		return null;
+	}
+
+	protected static SkinnedModelRenderer AddRenderer( GameObject go, Model model )
+	{
+		var renderer = go.AddComponent<SkinnedModelRenderer>();
+		renderer.Model = model;
+		renderer.UseAnimGraph = false;
+		return renderer;
+	}
+
+	protected static List<string> Names( IEnumerable<SequenceInfo> sequences ) => sequences.Select( s => s.Name ).Distinct( StringComparer.OrdinalIgnoreCase ).ToList();
+}
+
+/// <summary>
+/// How a weapon handles. E.Y.E.'s scripts set the magazine size and sounds but leave damage at 0: its damage,
+/// rate of fire and spread are in the game's code. These are the mount's own values per kind of weapon.
+/// </summary>
+internal sealed record WeaponHandling( string HoldType, float Damage, int Pellets, float Delay, bool Automatic, int Clip,
+	Vector2 Spread, Vector2 SpreadGrowth, float NpcMinRange, float NpcMaxRange, int BurstMin, int BurstMax, float RestMin, float RestMax )
+{
+	public static readonly WeaponHandling Pistol = new( "pistol", 15, 1, 0.2f, false, 12, new( 0.4f, 0.4f ), new( 2f, 2f ), 0, 1400, 1, 3, 0.4f, 0.9f );
+	public static readonly WeaponHandling Rifle = new( "rifle", 11, 1, 0.09f, true, 30, new( 0.6f, 0.6f ), new( 2.5f, 2.5f ), 0, 1800, 3, 7, 0.4f, 0.8f );
+	public static readonly WeaponHandling Shotgun = new( "shotgun", 8, 8, 0.85f, false, 8, new( 4f, 4f ), new( 1f, 1f ), 0, 700, 1, 2, 0.8f, 1.4f );
+	public static readonly WeaponHandling Sniper = new( "rifle", 70, 1, 1.2f, false, 5, new( 0.05f, 0.05f ), new( 4f, 4f ), 200, 4000, 1, 1, 1.5f, 2.5f );
+	public static readonly WeaponHandling Melee = new( "melee", 35, 1, 0.6f, false, -1, new( 0, 0 ), new( 0, 0 ), 0, 80, 1, 1, 0.5f, 1.0f );
+}
+
+/// <summary>Builds entities/weapons/{weapon}.prefab: the weapon, lying in the world until picked up.</summary>
+internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPrefabLoader
+{
+	protected override string Category => "weapon prefab";
+
+	protected override PrefabFile Build()
+	{
+		var script = weapon.Script;
+		var worldModel = LoadModel( script.WorldModel ) ?? throw new InvalidOperationException( $"world model {script.WorldModel} didn't load" );
+		var view = weapon.PlayerUsable ? SequenceTable.Read( Host, script.ViewModel ) : [];
+		bool fires = view.First( "ACT_VM_PRIMARYATTACK" ) is not null || !weapon.PlayerUsable;
+		bool swings = view.First( "ACT_VM_HITCENTER", "ACT_VM_MISSCENTER" ) is not null;
+		var handling = Handling( script, fires );
+		var worldMdl = MdlFile.Read( Host.Content.Read( script.WorldModel ) );
+		var bind = worldMdl.BindPose();
+
+		var builder = new PrefabBuilder()
+			.WithName( Path )
+			.WithMetadata( "Title", weapon.Title )
+			.WithMetadata( "Group", "E.Y.E." )
+			.WithMetadata( "Description", $"{weapon.Title} from E.Y.E.: Divine Cybermancy ({script.ClassName})." )
+			.WithMetadata( "PreviewModel", MountPath( script.WorldModel + ".vmdl" ) );
+
+		using ( builder.Scope() )
+		{
+			var root = new GameObject( true, weapon.Id );
+			var w = root.AddComponent<EyeWeapon>();
+			w.DisplayName = weapon.Title;
+			w.UsableByNpcs = true;
+			w.HoldType = handling.HoldType;
+			w.NpcStance = Stance( script, handling );
+			w.PreferredSlot = -1;
+
+			bool melee = handling == WeaponHandling.Melee;
+			w.PrimaryMelee = melee;
+			w.SecondaryMelee = !melee && swings;
+			w.MeleeSound = Sound( script.Sound( "special1" ) ?? script.Sound( "melee_miss" ) );
+			w.MeleeDamage = WeaponHandling.Melee.Damage;
+			w.MeleeDelay = WeaponHandling.Melee.Delay;
+
+			w.UsesAmmo = !melee;
+			w.ClipMaxSize = script.ClipSize > 0 ? script.ClipSize : Math.Max( 1, handling.Clip );
+			w.StartingAmmo = script.DefaultClip > 0 ? script.DefaultClip : w.ClipMaxSize;
+			w.PrimaryDelay = handling.Delay;
+			w.PrimaryAutomatic = handling.Automatic;
+			w.SecondaryDelay = WeaponHandling.Melee.Delay;
+			w.Ballistics = new BaseCombatWeapon.BallisticConfig
+			{
+				Damage = handling.Damage,
+				Pellets = handling.Pellets,
+				Range = melee ? 80 : 8192,
+				Force = 300,
+				SpreadBase = handling.Spread,
+				SpreadGrowth = handling.SpreadGrowth,
+				SpreadRecovery = 0.25f,
+			};
+			w.Npc = new BaseCombatWeapon.NpcUsage
+			{
+				MinRange = handling.NpcMinRange,
+				MaxRange = handling.NpcMaxRange,
+				BurstMin = handling.BurstMin,
+				BurstMax = handling.BurstMax,
+				RestMin = handling.RestMin,
+				RestMax = handling.RestMax,
+			};
+			// Some scripts only fill the NPC slot, or name a Half-Life 2 entry E.Y.E. has no waves for.
+			w.AttackSound = melee ? null : FirstSound( script.Sound( "single_shot" ), script.Sound( "single_shot_npc" ), script.Sound( "double_shot" ) );
+			w.DryFireSound = Sound( script.Sound( "empty" ) );
+
+			if ( view.First( "ACT_VM_RELOAD" ) is { Duration: > 0 } reload ) w.ReloadTime = Math.Clamp( reload.Duration, 0.4f, 5f );
+			if ( view.First( "ACT_VM_DRAW" ) is { Duration: > 0 } draw ) w.DeployTime = Math.Clamp( draw.Duration, 0.15f, 1.5f );
+
+			if ( weapon.PlayerUsable ) w.ViewModelPrefab = GameObject.GetPrefab( MountPath( weapon.ViewModelPrefabPath ) );
+			w.WorldModelPrefab = GameObject.GetPrefab( MountPath( weapon.WorldModelPrefabPath ) );
+
+			// The world model is authored around its holder's right hand bone: undo that bone's bind pose to sit on it.
+			if ( worldMdl.Bones.Count > 0 )
+			{
+				w.HandBone = worldMdl.Bones[0].Name;
+				w.HandOffset = bind[0].ToLocal( global::Transform.Zero );
+			}
+			// Citizen hold_R points +X down the barrel with +Z up. The barrel is the muzzle attachment's forward axis;
+			// up is the model's +Z, which E.Y.E.'s world models use for the weapon's top (its height axis). Weapons
+			// without a muzzle use the mean hand-to-hold turn measured on the guns, so they sit in the same grip.
+			var muzzle = worldMdl.Attachments.FirstOrDefault( a => a.Name.Equals( "muzzle", StringComparison.OrdinalIgnoreCase ) );
+			var hand = w.HandOffset.Rotation;
+			if ( muzzle is not null && (uint)muzzle.Bone < bind.Length )
+			{
+				var barrel = (hand * bind[muzzle.Bone].Rotation * muzzle.Rotation).Forward;
+				w.HoldCorrection = new Transform( Vector3.Zero, Rotation.LookAt( barrel, hand * Vector3.Up ).Inverse );
+			}
+			else if ( worldMdl.Bones.Count > 0 && worldMdl.Bones[0].Name.Contains( "R_Hand", StringComparison.OrdinalIgnoreCase ) )
+				w.HoldCorrection = new Transform( Vector3.Zero, BipedHandToHold );
+
+			// Lying in the world: the model, a body, and something to shoot and pick up.
+			var pickup = new GameObject( root, true, "pickup" );
+			AddRenderer( pickup, worldModel );
+			w.PickupModel = pickup;
+			if ( worldModel.Physics is { Parts.Count: > 0 } )
+			{
+				var collider = root.AddComponent<ModelCollider>();
+				collider.Model = worldModel;
+			}
+			else
+			{
+				var collider = root.AddComponent<BoxCollider>();
+				collider.Center = worldModel.Bounds.Center;
+				collider.Scale = Vector3.Max( worldModel.Bounds.Size, 2f );
+			}
+			root.AddComponent<Rigidbody>();
+		}
+		return builder.Create();
+	}
+
+	/// <summary>Turn from a Source biped right-hand bone frame to citizen hold_R. On all 22 E.Y.E. guns the barrel runs
+	/// along the hand's +X (within 14°) and the weapon's top along its -Z (within 13°): a half roll.</summary>
+	static readonly Rotation BipedHandToHold = Rotation.From( 0, 0, 180 );
+
+	static WeaponHandling Handling( Formats.Scripts.WeaponScript script, bool fires )
+	{
+		if ( !fires ) return WeaponHandling.Melee;
+		return script.AnimPrefix.ToLowerInvariant() switch
+		{
+			"pistol" or "melee" => WeaponHandling.Pistol,
+			"shotgun" => WeaponHandling.Shotgun,
+			"sniper" => WeaponHandling.Sniper,
+			_ => WeaponHandling.Rifle,
+		};
+	}
+
+	/// <summary>
+	/// The NPC animation set to hold the weapon with. E.Y.E.'s NPC activities name some weapons outright
+	/// (ACT_RUN_AIM_ROTTEN, ACT_IDLE_SULFATUM, ACT_RELOAD_HS010); others use the pistol (REVOLVER, GUN) or rifle sets.
+	/// </summary>
+	static string Stance( Formats.Scripts.WeaponScript script, WeaponHandling handling )
+	{
+		var name = script.ClassName.ToLowerInvariant() + " " + (script.WorldModel ?? "");
+		foreach ( var (key, stance) in new[] { ("rotten", "ROTTEN"), ("sulfatum", "SULFATUM"), ("hs010", "HS010"), ("depezador", "DEPEZADOR"), ("motra", "MOTRA") } )
+			if ( name.Contains( key ) ) return $"{stance},RIFLE,RIFFLE";
+		if ( handling == WeaponHandling.Pistol ) return "REVOLVER,GUN";
+		if ( handling == WeaponHandling.Sniper ) return "SNIPER,RIFLE,RIFFLE";
+		if ( handling == WeaponHandling.Melee ) return "";
+		return "RIFLE,RIFFLE";
+	}
+}
+
+/// <summary>Builds a weapon's view model (with its arms, played by activity) or its world model.</summary>
+internal sealed class WeaponPartLoader( WeaponDefinition weapon, bool viewModel ) : EntityPrefabLoader
+{
+	protected override string Category => viewModel ? "view model prefab" : "world model prefab";
+
+	protected override PrefabFile Build()
+	{
+		var path = viewModel ? weapon.Script.ViewModel : weapon.Script.WorldModel;
+		var model = LoadModel( path ) ?? throw new InvalidOperationException( $"{path} didn't load" );
+		var builder = new PrefabBuilder().WithName( Path );
+		using ( builder.Scope() )
+		{
+			var root = new GameObject( true, weapon.Id + (viewModel ? "_vm" : "_wm") );
+			var part = root.AddComponent<EyeViewModel>();
+			var child = new GameObject( root, true, viewModel ? "viewmodel" : "worldmodel" );
+			var renderer = AddRenderer( child, model );
+			renderer.CreateAttachments = true;
+			part.Renderer = renderer;
+			part.MuzzleAttachment = model.Attachments?.All?.FirstOrDefault( a => a.Name.Equals( "muzzle", StringComparison.OrdinalIgnoreCase ) )?.Name
+				?? model.Attachments?.All?.FirstOrDefault( a => a.Name.Contains( "muzzle", StringComparison.OrdinalIgnoreCase ) )?.Name;
+
+			if ( viewModel )
+			{
+				renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
+				var table = SequenceTable.Read( Host, path );
+				part.IdleSequence = table.First( "ACT_VM_IDLE" )?.Name;
+				part.DrawSequence = table.First( "ACT_VM_DRAW" )?.Name;
+				part.FireSequences = Names( table.ByActivity( "ACT_VM_PRIMARYATTACK" ) );
+				part.DryFireSequence = table.First( "ACT_VM_DRYFIRE" )?.Name;
+				part.ReloadSequence = table.First( "ACT_VM_RELOAD" )?.Name;
+				part.HitSequences = Names( table.ByActivity( "ACT_VM_HITCENTER" ).Concat( table.ByActivity( "ACT_VM_HITLEFT" ) ).Concat( table.ByActivity( "ACT_VM_HITRIGHT" ) ) );
+				part.MissSequences = Names( table.ByActivity( "ACT_VM_MISSCENTER" ).Concat( table.ByActivity( "ACT_VM_MISSLEFT" ) ).Concat( table.ByActivity( "ACT_VM_MISSRIGHT" ) ) );
+				if ( part.IdleSequence is not null )
+				{
+					renderer.Sequence.Name = part.IdleSequence;
+					renderer.Sequence.Looping = true;
+				}
+			}
+			else
+			{
+				part.EjectBrass = null;
+				part.TracerEffect = null;
+			}
+		}
+		return builder.Create();
+	}
+}
+
+/// <summary>
+/// Builds entities/npcs/{class}.prefab: the engine's combat NPC with E.Y.E.'s model, sequences, sounds and
+/// weapons. Characters are armed with one of the weapons the FGD lists for their class; creatures attack with
+/// their own melee.
+/// </summary>
+internal sealed class NpcPrefabLoader( NpcDefinition npc ) : EntityPrefabLoader
+{
+	protected override string Category => "npc prefab";
+
+	static readonly BBox HumanHull = new( new Vector3( -13, -13, 0 ), new Vector3( 13, 13, 72 ) );
+	const float MaxNpcSpeed = 320f;
+
+	protected override PrefabFile Build()
+	{
+		var model = LoadModel( npc.Model ) ?? throw new InvalidOperationException( $"{npc.Model} didn't load" );
+		var mdl = MdlFile.Read( Host.Content.Read( npc.Model ) );
+		var table = SequenceTable.Read( Host, npc.Model );
+		if ( table.First( "ACT_IDLE" ) is null ) throw new InvalidOperationException( $"{npc.Model} has no idle sequence" );
+
+		var hull = mdl.Hull.Size.x > 4 && mdl.Hull.Size.z > 8 ? mdl.Hull : HumanHull;
+		var walk = table.First( "ACT_WALK" );
+		var run = table.First( "ACT_RUN" );
+		// Ground speeds as Source works them out (the cycle's extracted motion over its duration), kept within what
+		// the navigation can steer: the Kraaknagul and the Deus Ex Machina are authored at 400 and 600 units/s.
+		float walkSpeed = Math.Clamp( walk?.MoveSpeed is > 5 ? walk.MoveSpeed : 85f, 40f, MaxNpcSpeed );
+		float runSpeed = Math.Clamp( run?.MoveSpeed is > 5 ? run.MoveSpeed : Math.Max( walkSpeed * 2.2f, 190f ), walkSpeed, MaxNpcSpeed );
+		float walkCycle = walk?.MoveSpeed is > 5 ? walk.MoveSpeed : walkSpeed;
+		float runCycle = run?.MoveSpeed is > 5 ? run.MoveSpeed : runSpeed;
+		var shortName = EntityResources.ShortName( npc.Id );
+
+		var builder = new PrefabBuilder()
+			.WithName( Path )
+			.WithMetadata( "Title", npc.Title )
+			.WithMetadata( "Group", "E.Y.E." )
+			.WithMetadata( "Description", $"{npc.Title} from E.Y.E.: Divine Cybermancy ({npc.Class.Name})." )
+			.WithMetadata( "PreviewModel", MountPath( npc.Model + ".vmdl" ) )
+			.WithMetadata( "PreviewSequence", table.First( "ACT_IDLE" ).Name );
+
+		using ( builder.Scope() )
+		{
+			var root = new GameObject( true, npc.Id );
+			root.Tags.Add( "npc" );
+
+			var agent = root.AddComponent<NavMeshAgent>();
+			agent.Radius = Math.Max( 8f, Math.Max( hull.Size.x, hull.Size.y ) * 0.5f );
+			agent.Height = hull.Size.z;
+			agent.MaxSpeed = runSpeed;
+			agent.UpdateRotation = false;
+
+			var body = new GameObject( root, true, "model" );
+			var renderer = AddRenderer( body, model );
+			renderer.CreateBoneObjects = true;
+			renderer.Sequence.Name = table.First( "ACT_IDLE" ).Name;
+			renderer.Sequence.Looping = true;
+
+			var self = root.AddComponent<EyeNpc>();
+			self.DisplayName = npc.Title;
+			self.Faction = npc.Crew;
+			self.Renderer = renderer;
+			self.EyeHeight = mdl.EyePosition.z > 8 ? mdl.EyePosition.z : hull.Size.z * 0.9f;
+			self.Health = Host.Skill.TryGetValue( $"sk_{shortName}_health", out var health ) && health > 0 ? health : 100f;
+			self.IdleBehaviour = BaseCombatNpc.IdleBehaviours.Patrol;
+			self.PainSound = Sound( npc.SoundPrefix + ".Pain" );
+			self.DeathSound = Sound( npc.SoundPrefix + ".Die" );
+			self.AlertSound = Sound( npc.SoundPrefix + ".AlertNear" ) ?? Sound( npc.SoundPrefix + ".Alert" );
+			self.IdleSound = Sound( npc.SoundPrefix + ".Idle" );
+			// Only weapons whose world model fits this skeleton: they're authored around a hand bone of their holder.
+			var bones = new HashSet<string>( mdl.Bones.Select( b => b.Name ), StringComparer.OrdinalIgnoreCase );
+			foreach ( var weapon in npc.Weapons )
+				if ( Host.Weapons.TryGetValue( weapon, out var definition ) && HandBone( definition ) is { } hand && bones.Contains( hand ) )
+					self.WeaponChoices.Add( GameObject.GetPrefab( MountPath( definition.PrefabPath ) ) );
+
+			var navigation = root.AddComponent<NavigationLayer>();
+			navigation.WalkSpeed = walkSpeed;
+			navigation.RunSpeed = runSpeed;
+			root.GetOrAddComponent<AnimationLayer>();
+			var senses = root.AddComponent<SensesLayer>();
+			senses.SightRange = 4096;
+			senses.HearingRange = 1500;
+
+			var rigidbody = root.AddComponent<Rigidbody>();
+			rigidbody.MotionEnabled = false;
+			rigidbody.Locking = new PhysicsLock { Pitch = true, Roll = true };
+			rigidbody.MassOverride = 90;
+
+			var animator = root.AddComponent<EyeNpcAnimator>();
+			animator.Renderer = renderer;
+			animator.WalkCycleSpeed = walkCycle;
+			animator.RunCycleSpeed = runCycle;
+			animator.Activities = table.Where( s => s.Activity.Length > 0 )
+				.GroupBy( s => s.Activity, StringComparer.OrdinalIgnoreCase )
+				.Select( g => $"{g.Key.ToUpperInvariant()}={string.Join( ",", g.Select( s => s.Name ) )}" ).ToList();
+
+			var collider = new GameObject( root, true, "collider" ).AddComponent<BoxCollider>();
+			collider.Center = hull.Center;
+			collider.Scale = hull.Size;
+
+			// Creatures, and characters the FGD gives no weapon we have, fight with their own melee.
+			if ( self.WeaponChoices.Count == 0 && table.First( "ACT_MELEE_ATTACK1" ) is not null )
+			{
+				var claws = new GameObject( root, true, "melee" );
+				var natural = claws.AddComponent<EyeWeapon>();
+				natural.DisplayName = npc.Title;
+				natural.PrimaryMelee = true;
+				natural.UsesAmmo = false;
+				natural.CanBeDropped = false;
+				natural.UsableByNpcs = true;
+				natural.MeleeRange = Math.Max( 72f, hull.Size.x * 0.5f + 56f );
+				natural.MeleeDamage = 20f;
+				natural.MeleeDelay = Math.Clamp( table.First( "ACT_MELEE_ATTACK1" ).Duration, 0.5f, 2f );
+				natural.MeleeSound = Sound( npc.SoundPrefix + ".Attack" );
+				natural.Npc = new BaseCombatWeapon.NpcUsage { MinRange = 0, MaxRange = natural.MeleeRange, BurstMin = 1, BurstMax = 1, RestMin = 0.3f, RestMax = 0.8f };
+				self.Weapon = natural;
+			}
+		}
+		return builder.Create();
+	}
+
+	string HandBone( WeaponDefinition weapon )
+	{
+		var bytes = Host.Content.Read( weapon.Script.WorldModel );
+		if ( bytes is null ) return null;
+		var world = MdlFile.Read( bytes );
+		return world.Bones.Count > 0 ? world.Bones[0].Name : null;
+	}
+}

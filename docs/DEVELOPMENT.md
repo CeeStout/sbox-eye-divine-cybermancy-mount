@@ -1,0 +1,266 @@
+# Developer guide
+
+How the mount is built, how each format is converted, and how to test changes against a real install.
+
+## Layout
+
+```
+.sbproj                      s&box project: Type "mount", ident "eye"
+Code/
+  Assembly.cs                global usings
+  EyeGameMount.cs            BaseGameMount: detection (Initialize), indexing and registration (Mount), Shutdown
+  Content/
+    GameContent.cs           gameinfo.txt search paths → case-insensitive index of loose files and VPKs
+    PakContent.cs            a BSP's embedded pakfile layered over the game content
+    IContentSource.cs        what loaders read from (game content, or pakfile + game content)
+  Formats/                   pure parsers, no engine resources: safe to unit test or reuse
+    BinarySpan.cs            little-endian reader
+    KeyValues/               KeyValues text (VMT, scripts, gameinfo) and VMT parameters/patch
+    Vtf/                     VTF header, mips, frames, faces; pixel decoding to RGBA8888 / half floats
+    Mdl/                     MDL (bones, sequences, attachments, skins, body parts), VVD/VTX, PHY, animation decoding
+    Bsp/                     BSP lumps, static props, detail models, overlays, cubemaps, world lights, entity lump
+    Audio/                   WAV (PCM, MS ADPCM, MP3-in-WAV, cue loops)
+    Scripts/                 sound scripts and soundscapes
+  Loaders/                   ResourceLoader<EyeGameMount> per resource type
+    ResourceRegistry.cs      which files become which resources, at which path
+    TextureLoader.cs         VTF → Texture
+    MaterialLoader.cs        VMT → Material (MaterialFactory: shared caches, shader mapping)
+    ModelLoader.cs           MDL → Model (ModelBuilder), ModelAnimations.cs bakes sequences
+    SoundLoader.cs           WAV/MP3 → SoundFile
+    ScriptResources.cs       sound scripts → SoundEvent, soundscapes → Soundscape
+    MapLoader*.cs            BSP → scene (SceneLoader): MapLoader.cs world, Entities.cs props/lights/sky,
+                             Effects.cs probes/sounds/sprites/decals/ropes, Details.cs detail models/overlays
+  Maps/                      map-only helpers: world geometry and chunks, lightmap atlas, brush hulls
+  Diagnostics/
+    ConversionReport.cs      per-category successes, failures (logged once), fallbacks, timings
+    MountDiagnostics.cs      the eye_diagnostics test tool
+```
+
+## Lifecycle
+
+1. **`Initialize`** runs for every mount at startup. It only asks Steam whether app 91700 is installed and
+   gets its filesystem (`InitializeContext.GetFileSystem`), which resolves secondary library folders. It
+   doesn't scan anything.
+2. **`Mount`** builds the content index and registers resources: about 0.1 s warm for 19,829 files. Each
+   registration is a path plus a loader object; no file is opened except the small sound-script and
+   soundscape files, which are parsed so their entry names can be registered.
+3. **Loading.** The engine calls a loader's `Load()` the first time a resource is used and caches the result
+   until unmount. Loaders never throw for bad content. They log one warning through `ConversionReport` and
+   return null, and the engine shows its error resource.
+4. **`Shutdown`** (unmount) drops the index, material and animation caches. Map loaders release the models,
+   materials and textures they keep alive in `OnSceneUnloaded`.
+
+Paths keep the original file name and add the engine extension (`ResourceLoader` does this per type):
+`materials/foo/bar.vmt` → `mount://eye/materials/foo/bar.vmt.vmat`. GameResources have no automatic
+extension, so sound events and soundscapes are registered with theirs (`.sound`, `.sndscape`).
+
+## Conversion notes
+
+### Textures
+VTF images are decoded on the CPU. Block-compressed images that the GPU understands are uploaded as they
+are through `WithMipSource`, and the rest are converted to RGBA8888 with mips. HDR float formats stay
+RGBA16161616F.
+
+### Materials
+Every VMT maps onto `shaders/standard.shader` with features (`F_ALPHA_TEST`, `F_TRANSLUCENT`,
+`F_ADDITIVE_BLEND`, `F_SELF_ILLUM`, `F_DETAIL_TEXTURE`, `F_UNLIT`…). The Source shader name only picks a
+class (lit, unlit, sky, water, refract, decal, unsupported). Normal maps are repacked with a roughness
+derived from phong/envmap settings in the layout the standard shader reads. Unsupported shaders are recorded
+as fallbacks.
+
+### Models
+- **Bones are added to `ModelBuilder` in model space** whenever the model has meshes: those transforms are
+  the skinning bind pose. A mesh-less skeleton (animation library) takes parent-local transforms.
+  Animation frames (`AnimationBuilder.AddFrame`) are **parent-local**. Mixing these up gives a correct
+  reference pose with exploding animations.
+- Animations: RLE-compressed rotations/positions, sectioned animations (Source's rule that the last frame
+  is stored as its own section) and delta animations. Quaternions are kept in the same hemisphere as the
+  previous frame because the engine blends component-wise. One-frame sequences get a second identical frame.
+- `$includemodel` libraries are read once per file and matched by bone name (`AnimationCache`).
+- PHY solids become physics bodies. Ragdoll constraints become ball joints with limits.
+- Blend sequences: the sequence name plays the grid's centre cell; every cell is added as
+  `name@column_row`. All sequences are added before any cell, so cells can't use up the per-model frame
+  budget (`MaxFramesPerModel`) before a later sequence.
+
+### Maps
+`MapLoader` is a `SceneLoader`: it builds GameObjects and the engine serializes them into a `SceneFile`.
+
+- **World**: faces are triangulated, and displacements are built from their power grid with Source's
+  alternating diagonals. Everything is batched per material and lightmap page into 2048-unit chunks (one
+  `ModelRenderer` each).
+- **Lightmaps**: HDR samples (`ColorRGBExp32`) are packed into 2048² RGBA16F atlas pages. Each surface
+  material is a copy of its base material with the page as a Mod2X detail texture on the secondary UV
+  (`F_SECONDARY_UV`, `UseSecondaryUvForDetailTexture`), divided by the Mod2X factor so the multiply is exact,
+  and `F_UNLIT` so the engine doesn't light it a second time.
+- **Exposure**: `LightmapAtlas.AutoExposure` scales the samples so the median lit texel is 0.5, clamped to the
+  range the map gives its `env_tonemap_controller` through `OnMapSpawn` outputs (Source's 0.5–2 otherwise).
+  Outputs aimed at anything but a tonemap controller, or with a non-positive value, are ignored: `cc_sheep`
+  sends `SetAutoExposureMax 0` to an entity that doesn't exist.
+- **Embedded resources**: sprites, decal definitions, sound events and soundscapes made for a map have no
+  file. `MapLoader.Embed` sets `EmbeddedResource { ResourceCompiler = "embed" }` on them, so the scene
+  serializer writes their properties inline instead of an unresolvable path.
+- **Decals and overlays** use the `Decal` component (it projects along its forward axis; texture u runs along
+  its right, v along its down). Because the world is unlit with the lightmap baked into its colour, a decal
+  replaces that colour, so each one is tinted with the lightmap texel under it (`LightAt`).
+- **Detail models** are merged per 2048-unit cell into one model (`StaticVertex`), since maps have up to
+  14,466 of them.
+- **Envmap probes** come from the cubemap lump (vbsp removes `env_cubemap` entities), as realtime probes that
+  render once when enabled, the way s&box's own legacy map loader sets them up.
+- **Collision**: solid brushes become convex hulls (planes intersected three at a time, bevels skipped), plus
+  a mesh for displacements.
+- **Runtime resource names** start with `eye_runtime/`, not `mount://`. Scene deserialization resolves a
+  `mount://` name through the mount's file table first and warns for every resource it doesn't list.
+- **Sky**: the six faces become one RGBA8888 cube. The face order and the pixel remap for each face come from
+  Source's sky table and a measurement of the engine's cube axes (see `MapLoader.Entities.cs`). The sky
+  material is created with `anonymous: false` so the serialized scene finds it by name. Its
+  `SkyIndirectLighting` is off (see below).
+
+## Engine behaviour found while building this
+
+These cost time to discover. Check them again when the engine updates.
+
+| Finding | Consequence |
+|---|---|
+| `ModelBuilder.AddBone` takes model-space transforms when the model has meshes | See Models above |
+| Cube textures uploaded with more than one mip render black (`TextureCubeBuilder.WithMips(n).WithData`), in every data layout tried (face-major, mip-major, smallest mip first); `Texture.Update` has no face or mip argument | Cubes are single-mip. The sky's indirect-lighting probe, which samples lower mips, showed garbage, so it's off; reflections come from envmap probes |
+| Runtime `GameResource`s (sprites, decal definitions…) referenced by components serialize as a path | Give them `EmbeddedResource { ResourceCompiler = "embed" }` so the scene carries them inline |
+| `LineRenderer` draws `VectorPoints` in world space; `TrailTextureConfig.Texture` is obsolete | Ropes use a `shaders/line.shader` material with `g_tColor` set |
+| Anonymous runtime materials can't be found by name after a scene is serialized | Materials referenced by components (the sky) are created with `anonymous: false` |
+| Scene deserialization looks up `mount://` names in the mount's file table first and warns for each miss | Runtime map resources use the `eye_runtime/` prefix |
+| `SoundFile.IsLoaded` is false until `LoadAsync()`/`Preload()` | Normal lazy loading, not a failure |
+| `GC.*` APIs are not allowed in mount code | Memory is measured from outside (the diagnostics harness) |
+| `SoundEvent.Decibels` is obsolete | Source sound levels become `Distance` |
+
+## Diagnostics
+
+`Code/Diagnostics/MountDiagnostics.cs` loads resources through the engine's normal paths
+(`Texture.Load`, `Material.Load`, `Model.Load`, `SoundFile.Load` + `LoadAsync`,
+`ResourceLibrary.LoadAsync<SoundEvent|Soundscape|SceneFile>`), checks each result and writes a markdown
+report: counts per category, success rate, average and worst times, totals (meshes, bones, sequences,
+texels, audio length), failures grouped by reason, and shader fallbacks.
+
+In the editor console:
+
+```
+eye_diagnostics              // 100 of each category, 1 map
+eye_diagnostics 500 3        // 500 of each category, 3 maps
+eye_diagnostics 0 -1         // everything, every map (slow, and uses a lot of memory)
+```
+
+The report is logged and written to `eye-diagnostics.md` in the project's data folder. From editor scripts
+or tests:
+
+```csharp
+var report = await EyeMount.Diagnostics.MountDiagnostics.RunAsync( sample: 300, maps: 0,
+	categories: ["textures", "materials"] );
+```
+
+Samples are an even spread over the sorted list, so runs are repeatable. Everything loaded stays cached,
+so large runs should be split by category with a remount in between. That's how the numbers in
+[COMPATIBILITY.md](../COMPATIBILITY.md) were collected.
+
+## Testing changes
+
+1. Open the project in the editor with the game installed. The `eye` compiler must build with no errors.
+2. Disable and enable the mount to pick up loader changes. Resources that are already loaded stay cached
+   until then, including failures.
+3. Run `eye_diagnostics` for the categories you touched and compare against COMPATIBILITY.md.
+4. For visual changes, open the content: drop models into a scene, and open maps such as
+   `mount://eye/maps/tm_xeno.bsp.scene` (small, outdoor, displacements) and
+   `mount://eye/maps/br_marsarena.bsp.scene` (3D skybox, brush entities).
+5. Map builds log one line per map with counts and phase timings (`[eye] map maps/…`).
+
+## Rules for contributions
+
+- Never commit game files, extracted or converted content, or caches. `.gitignore` covers the usual
+  locations. Don't add test assets taken from the game.
+- Only original code and properly licensed dependencies.
+- Keep loaders lazy: nothing may read or convert game content during `Initialize` or `Mount` beyond the
+  index and the small script files.
+- Report problems through `ConversionReport` (one warning per file), never by throwing out of a loader.
+
+## Spawnable content and map logic
+
+The mount registers prefabs from the local weapon manifest, scripts and modding FGD.
+`EntityResources` selects classes, `EntityPrefabs` builds their components lazily, and
+`EyeWeapon` and `EyeNpc` extend the engine combat classes. Both view and world parts use
+`EyeViewModel`. Only the view part belongs on the camera. Weapon clip sizes come from
+scripts where present, animation timings from MDL data and combat tuning from the mount.
+Without a matching ammo resource the host can provide unlimited reserve ammunition.
+
+`EyeMapLogic` belongs to one imported world. It indexes names before firing initial outputs.
+Pending outputs use simulation time, file order, a maximum of 8,192 outstanding callbacks
+and 512 deliveries per fixed step. Cascades continue on the next step. Unsupported inputs
+are ignored. No console, map change or external script execution is exposed. For custom
+integration call `EyeMapEntity.Input( "Open" )` on a bound door. For unbound classes use
+`EyeGameMount.ReadMapEntities( "maps/cc_sheep.bsp" )`. This reads a BSP into memory on
+demand without constructing a scene. The returned records preserve duplicate keys.
+
+The dispatcher handles common movement, use, damage, touch, sound, visibility, relay,
+timer, case, counter and NPC spawn inputs. Makers use mapped classes and a subset of
+the FGD weights. Template makers use the referenced NPC class at the maker position.
+They do not reproduce custom squad rules or the original game's spawn search.
+Set `RestoreLights` to false on the imported world if the host game deliberately
+disables local lights during startup.
+
+### Host integration
+
+Use the `EyeMapLogic` component on the imported world. Subscribe to its `MapInput` event while the host
+component is enabled and unsubscribe on disable. The event supplies the node, lowercase input, argument
+and optional activator. Inputs come from map data. Validate them against host permissions and allowlists.
+The hook is a notification, including for inputs the mount itself handles. It is not a console or scripting API.
+For a game-specific condition, call `node.FireOutput( "OutSaintDoor", player )` only when the host
+has established that the condition is met.
+
+* Read `node.Key( "targetname" )` and `node.IsActiveOnMap` after world initialization. Named roots
+  resolve within their own world. The scene includes defaults as well as references to generated content.
+* Set `UseDialogueKeys` to false when the host owns input. The built-in bindings share Sandbox's
+  inventory slots. Use `world.Conversation?.Respond( index )` with 0 for continue or 1–3 for replies.
+  Dialogues read the local map-specific table and English localization. Missing text may display a token.
+* `world.ReportSound( position, source )` feeds range-based microphone triggers. The mount reports its own
+  gunfire and explicit sound starts. It does not monitor all system audio.
+* `world.NearestNode( position, airborne )` returns a nullable world position. `LadderExits` gives a ladder's
+  linked dismount positions. `CheapWaterBlend( distance )` exposes the Source water LOD interval for a host shader.
+* The `EyeVisibility` component is present on maps with compiled area portals. Disable it to diagnose
+  missing props. It restores only renderers it hid. It never disables simulation or collision.
+* Dialogue, color grading and mission state are local. Network synchronization and game-specific reward
+  validation are the host's responsibility. No server or client command text is forwarded.
+
+### Editor checks
+
+Run these files through the editor CLI from the project root in PowerShell 7.
+The inventory check needs the mount enabled. For the motion and extended checks enter play mode first
+and wait until the player joins. It creates and destroys a temporary test hierarchy.
+
+```powershell
+foreach ($name in 'EntityInventory', 'MapLogic', 'ExtendedLogic', 'CueLogic', 'WorldLogic', 'MoverLogic', 'WeaponGrips') {
+    $path = (Resolve-Path "docs/tests/$name.cs").Path
+    sbox-cli --call run_csharp (ConvertTo-Json -Compress @{path=$path})
+}
+```
+
+`WorldLogic` checks the occlusion test and reports the occluder and LOD water data of the open map.
+`MoverLogic` needs a player on a map with occluders and `water_lod_control` (cc_sheep). It covers door blocking
+and reversal, `forceclosed`, ladder dismounts, occluder culling from the ground nodes and water opacity.
+`WeaponGrips` holds every mounted world model on a citizen's `hold_R` and checks the muzzle and hand alignment.
+`CueLogic` covers dialogue selection, choreography cancellation, nearest positions and the portal plane
+boundary. `ExtendedLogic` needs a player and temporarily adds the mounted weapon fire blocker. Use an
+isolated test session. `MapData.cs` is an optional heavier editor check. It reads BSPs through the mounted
+content index and validates brush and portal references without creating scenes. It uses editor reflection
+and requests garbage collection between groups. It is outside the shipped mount assembly.
+
+For a full scene conversion run, avoid loading all 60 scenes into an editor with limited free memory.
+Check working set and system commit between scene loads. Remounting alone can leave resource references
+in the editor. For routine checks, keep the default map sample or open a representative map individually.
+
+To check only prefabs, run this snippet through the same editor tool.
+
+```csharp
+return await EyeMount.Diagnostics.MountDiagnostics.RunAsync(
+    sample: 0, maps: 0, categories: ["entity prefabs"] );
+```
+
+For a combat smoke test, spawn two different hostile crews on walkable navigation
+with clear sight lines. Check targeting, damage, death and held models. In Sandbox,
+equip a Rotten, fire once and reload. Check clip counts, view animation and muzzle
+direction. Leave play mode to discard the test actors.

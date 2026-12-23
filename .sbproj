@@ -1,0 +1,25 @@
+{
+  "Title": "E.Y.E.: Divine Cybermancy",
+  "Type": "mount",
+  "Org": "local",
+  "OrgTitle": null,
+  "Ident": "eye",
+  "Schema": 1,
+  "IncludeSourceFiles": false,
+  "Resources": null,
+  "PublishUsedAssetsOnly": false,
+  "PackageReferences": [],
+  "EditorReferences": null,
+  "Mounts": [
+    "eye"
+  ],
+  "IsStandaloneOnly": false,
+  "AI": {
+    "EnableMcpCommunication": true
+  },
+  "Metadata": {
+    "Summary": "Loads models, materials, textures, sounds, sound scripts, soundscapes, weapons, NPCs and maps from your own installed copy of E.Y.E.: Divine Cybermancy.",
+    "ParentPackage": "facepunch.sandbox",
+    "StartupScene": "scenes/sandbox.scene"
+  }
+}
