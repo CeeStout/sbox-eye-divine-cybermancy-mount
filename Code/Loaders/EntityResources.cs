@@ -239,7 +239,15 @@ internal static class EntityResources
 }
 
 /// <summary>A sequence of a model or one of its $includemodel files, with the facts entity prefabs need.</summary>
-internal sealed record SequenceInfo( string Name, string Activity, float Duration, float MoveSpeed, bool Looping );
+internal sealed record SequenceInfo( string Name, string Activity, float Duration, float MoveSpeed, bool Looping,
+	List<(float Cycle, string Sound)> Sounds = null )
+{
+	/// <summary>The sound script entries a sequence plays as it runs: AE_CL_PLAYSOUND, or the older event 5004, by name.</summary>
+	public static List<(float Cycle, string Sound)> SoundEvents( MdlSequence sequence ) =>
+		sequence.Events?.Where( e => e.Name?.Equals( "AE_CL_PLAYSOUND", StringComparison.OrdinalIgnoreCase ) == true || e.Id == 5004 )
+			.Where( e => !string.IsNullOrWhiteSpace( e.Options ) )
+			.Select( e => (Math.Clamp( e.Cycle, 0, 1 ), e.Options.Trim()) ).ToList() ?? [];
+}
 
 internal static class SequenceTable
 {
@@ -261,7 +269,7 @@ internal static class SequenceTable
 				if ( string.IsNullOrWhiteSpace( sequence.Name ) || sequence.Animations.Length == 0 || !seen.Add( sequence.Name ) ) continue;
 				int anim = MdlFile.CentreAnimation( sequence );
 				result.Add( new SequenceInfo( sequence.Name, sequence.Activity ?? "", source.Duration( anim ), source.MoveSpeed( anim ),
-					(sequence.Flags & MdlFile.StudioLooping) != 0 ) );
+					(sequence.Flags & MdlFile.StudioLooping) != 0, SequenceInfo.SoundEvents( sequence ) ) );
 			}
 		}
 		Add( mdl );
@@ -275,6 +283,9 @@ internal static class SequenceTable
 
 	public static List<SequenceInfo> ByActivity( this List<SequenceInfo> table, string activity ) =>
 		table.Where( s => s.Activity.Equals( activity, StringComparison.OrdinalIgnoreCase ) ).ToList();
+
+	public static SequenceInfo Named( this List<SequenceInfo> table, string name ) =>
+		table.FirstOrDefault( s => s.Name.Equals( name, StringComparison.OrdinalIgnoreCase ) );
 
 	public static SequenceInfo First( this List<SequenceInfo> table, params string[] activities )
 	{

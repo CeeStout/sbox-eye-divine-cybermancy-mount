@@ -296,7 +296,12 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 			foreach ( var hull in solid.Hulls )
 			{
 				var points = hull.Points.ToArray();
-				body.AddHull( points );
+				// Hulls past 128 edges are rejected unsimplified, which left heads without a shape. The engine's
+				// own importer simplifies those with IVR; do the same.
+				PhysicsBodyBuilder.HullSimplify? simplify = 3 * points.Length - 6 > 128
+					? new PhysicsBodyBuilder.HullSimplify { Method = PhysicsBodyBuilder.SimplifyMethod.IVR }
+					: null;
+				body.AddHull( points, null, simplify );
 			}
 		}
 
@@ -310,6 +315,15 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 			var joint = builder.AddBallJoint( c.Parent, c.Child, frame1, Transform.Zero, false );
 			ModelAnimations.LimitJoint( joint, c );
 		}
+
+		// Bodies that no constraint joins still collide with each other. In a posed death (arms at the hips,
+		// spine over the thighs) those hulls start overlapping and wedge the ragdoll upright, so the mount
+		// lets ragdoll bodies pass through each other, as a ragdoll with "selfcollisions" "0" does.
+		var joined = new HashSet<(int, int)>();
+		foreach ( var c in phy.Constraints ) { joined.Add( (c.Parent, c.Child) ); joined.Add( (c.Child, c.Parent) ); }
+		for ( int a = 0; a < bodyBones.Length; a++ )
+			for ( int b = a + 1; b < bodyBones.Length; b++ )
+				if ( !joined.Contains( (a, b) ) ) builder.AddCollisionExclusion( a, b );
 		Host.Report.Success( "ragdoll" );
 	}
 }

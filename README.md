@@ -66,6 +66,7 @@ folder layout:
 | Weapons | `entities/weapons/weapon_rotten.prefab` | Equippable weapon in a compatible inventory |
 | NPCs | `entities/npcs/npc_cop_s.prefab` | Armed combat NPC |
 | Maps | `maps/<map>.bsp.scene` | A scene: open it in the editor or load it at runtime |
+| Maps without their story | `maps/<map>_scriptless.bsp.scene` | The same level with no NPCs, dialogue, cutscenes, missions or start-up scripts |
 
 Drag models into a scene, use materials on your own geometry, play sounds and sound events, or open a map as
 a scene. In code, load them like any other resource:
@@ -82,8 +83,9 @@ each blend is also available on its own as `sequence@column_row`.
 Maps are scenes of what the map shows and plays when it starts: world geometry with baked lightmaps
 (exposed the way the game's auto-exposure would), collision, props (physics props simulate), lights, fog,
 sky and 3D skybox, reflection probes, decals and overlays, detail models, sprites and glows, ropes, placed
-sounds and soundscapes, and spawn points. In Sandbox, look for the mounted weapon and NPC prefabs in the spawn menu.
-Use a scene with a navigation mesh for NPC movement. Other games need compatible inventory, damage and AI systems.
+sounds and soundscapes, spawn points, and ambient light probes built from the map's baked leaf lighting
+so that characters and weapons are lit by their surroundings. In Sandbox, look for the mounted weapon and NPC prefabs in the spawn menu.
+Map scenes ask for a navigation mesh, and generate one at play time if the game loading them has none. Other games need compatible inventory, damage and AI systems.
 NPCs default to hostile toward players. Set `HostileToPlayers` on an NPC to change that.
 
 Imported scenes run a subset of Source entity logic in play mode. Map NPCs can spawn and fight immediately.
@@ -91,11 +93,32 @@ Doors, buttons, triggers and relays can interact. Objectives, local dialogue, tu
 some mission signals work in compatible scenes. For NPC dialogue use **Use** to continue or **Slot1** through
 **Slot3** to choose a response. The host game can handle those controls through its own UI.
 
+### Weapons
+
+Clip size, rate of fire, bullet cone, pellets, damage and view kick come from E.Y.E.'s weapon code. Its damage
+is divided by 10 to fit s&box's 100-health scale (a mount choice). Shotguns fire one pellet volley per pull.
+
+- **Attack2** steps through the weapon's sights: iron sight, then each scope zoom, then back to the hip.
+  Aiming narrows the spread to half. The zoom amounts (0.8, 0.5 and 0.25 of the normal field of view) are
+  mount defaults.
+- **Use + Attack2** switches fire mode on weapons that have two. The FKO KA93, S6000 and Motra switch to single
+  shots. The Betty Boom fires both barrels and the dual BK13 both pistols.
+- Sprinting lowers the gun, and reloads and other view-model animations play their own sounds.
+- On blade combinations (pistol and katana), Attack2 swings the blade.
+
 Check the [entity inventory](docs/ENTITIES.md) before relying on a particular class. The mount provides
 partial Source behavior. It does not supply a campaign, save system, economy or hacking. Map console commands
 are ignored. Effects are approximations and some English localization keys have no usable text.
 
 ## Troubleshooting
+
+- **The sky, fog or brightness look different from the game.** Addons that control the environment, such as
+  weather or time-of-day systems, replace a map's sky and fog and change exposure. Try the map with them off.
+- **Characters, weapons and rooms are almost black.** The Sandbox game's environment (time of day) system
+  treats a map's lights as lamps and switches them off (seen at its default 10:00 with the lamps rule on).
+  With that system disabled the map's lights stay on. The mount's ambient probes still light the map dimly
+  without them.
+- **Ragdolls or gore behave oddly.** Ragdoll and gore addons take over the mount's ragdolls. Try without them.
 
 - **The mount isn't listed at all.** Check that `<s&box>\mounts\EYE\package.local.eye.dll` exists, and that
   s&box was restarted after installing.

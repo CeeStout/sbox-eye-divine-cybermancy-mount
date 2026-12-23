@@ -54,7 +54,8 @@ internal sealed partial class MapLoader
 					var renderer = go.Components.Create<ModelRenderer>();
 					renderer.Model = render;
 					var color = entity.GetNumbers( "rendercolor" );
-					float amount = entity.GetFloat( "renderamt", 255 ) / 255f;
+					// Source ignores renderamt in render mode 0 (normal): such brushes are opaque whatever it says.
+					float amount = entity.GetInt( "rendermode" ) == 0 ? 1f : entity.GetFloat( "renderamt", 255 ) / 255f;
 					if ( color.Length >= 3 ) renderer.Tint = new Color( color[0] / 255f, color[1] / 255f, color[2] / 255f, amount );
 				}
 				stats.BrushEntities++;
@@ -402,6 +403,21 @@ internal sealed partial class MapLoader
 		return Math.Clamp( d, 64, 4096 );
 	}
 
+	/// <summary>Leaf ambient lighting as a light probe volume, so models are lit by their surroundings as in Source.</summary>
+	void BuildAmbient( GameObject world )
+	{
+		var probes = AmbientProbes.Build( bsp, stats.Exposure );
+		if ( probes is null ) return;
+		// Named, so the serialized scene finds the texture again while the loader keeps it alive.
+		var texture = probes.CreateTexture( $"{RuntimePath}/ambient_probes.vtex" );
+		keepAlive.Add( texture );
+		var go = new GameObject( world, true, "ambient probes" );
+		var volume = go.Components.Create<LightProbeVolume>();
+		volume.Bounds = probes.Bounds;
+		volume.Texture = texture;
+		stats.AmbientGrid = $"{probes.Cells.x}x{probes.Cells.y}x{probes.Cells.z} ({probes.Lights} lights)";
+	}
+
 	/// <summary>The 2D skybox: the six faces of worldspawn's skyname, as a cube map on the sky shader.</summary>
 	void BuildSky( GameObject world, List<BspEntity> entities )
 	{
@@ -554,6 +570,7 @@ internal sealed class MapStats
 	public float Exposure = 1;
 	public bool Fog;
 	public string Sky;
+	public string AmbientGrid;
 	readonly List<string> phases = [];
 	double last;
 
@@ -568,6 +585,6 @@ internal sealed class MapStats
 		$"{Faces} faces, {Displacements} displacements, {Triangles} triangles in {Chunks} chunks, {LightmapPages} lightmap pages, " +
 		$"{CollisionHulls} hulls + {CollisionTriangles} collision triangles, {BrushEntities} brush entities, {StaticProps} static props, " +
 		$"{Props} props ({PhysicsProps} physics), {Lights} lights, {SpawnPoints} spawns, sky {Sky ?? "none"}, 3D sky faces {SkyboxFaces}, fog {Fog}, " +
-		$"exposure {Exposure:0.00}, {Probes} envmap probes, {Sounds} sounds, {Soundscapes} soundscapes, {Sprites} sprites, {Decals} decals, {Overlays} overlays, {Ropes} ropes, {DetailModels} detail models, " +
+		$"exposure {Exposure:0.00}, ambient probes {AmbientGrid ?? "none"}, {Probes} envmap probes, {Sounds} sounds, {Soundscapes} soundscapes, {Sprites} sprites, {Decals} decals, {Overlays} overlays, {Ropes} ropes, {DetailModels} detail models, " +
 		$"{MissingModels} missing models [{string.Join( ", ", phases )}]";
 }

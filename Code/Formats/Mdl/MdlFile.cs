@@ -13,7 +13,14 @@ public sealed record MdlSubModel( string Name, int VertexIndex, int VertexCount,
 
 public sealed record MdlBodyPart( string Name, int Base, IReadOnlyList<MdlSubModel> Models );
 
-public sealed record MdlSequence( string Name, string Activity, int Flags, int[] Animations, int GroupWidth, int GroupHeight, float FadeIn, float FadeOut );
+public sealed record MdlSequence( string Name, string Activity, int Flags, int[] Animations, int GroupWidth, int GroupHeight, float FadeIn, float FadeOut,
+	List<MdlEvent> Events = null );
+
+/// <summary>
+/// An animation event: at <paramref name="Cycle"/> (0 to 1) of its sequence, event <paramref name="Id"/> with its
+/// options. Newer models name the event instead (AE_CL_PLAYSOUND) and leave the id 0.
+/// </summary>
+public sealed record MdlEvent( float Cycle, int Id, string Name, string Options );
 
 public sealed record MdlAnimDesc( string Name, float Fps, int Flags, int FrameCount, int Offset, int AnimBlock, int AnimIndex,
 	int SectionIndex, int SectionFrames );
@@ -206,8 +213,26 @@ public sealed partial class MdlFile
 				Data.CString( o + Data.S32( o + 8 ) ),
 				Data.S32( o + 12 ),
 				anims, width, height,
-				Data.F32( o + 104 ), Data.F32( o + 108 ) ) );
+				Data.F32( o + 104 ), Data.F32( o + 108 ),
+				ReadEvents( o, Data.S32( o + 24 ), Data.S32( o + 28 ) ) ) );
 		}
+	}
+
+	/// <summary>mstudioevent_t: 80 bytes of cycle, event, type, options[64] and the name's offset (used when type has 0x400).</summary>
+	List<MdlEvent> ReadEvents( int sequence, int count, int index )
+	{
+		var events = new List<MdlEvent>();
+		if ( count <= 0 || count > 256 ) return events;
+		for ( int i = 0; i < count; i++ )
+		{
+			int e = sequence + index + i * 80;
+			if ( !Data.InRange( e, 80 ) ) break;
+			int type = Data.S32( e + 8 );
+			int nameOffset = Data.S32( e + 76 );
+			string name = (type & 0x400) != 0 && nameOffset != 0 ? Data.CString( e + nameOffset ) : null;
+			events.Add( new MdlEvent( Data.F32( e ), Data.S32( e + 4 ), name, Data.CString( e + 12, 64 ) ) );
+		}
+		return events;
 	}
 
 	void ReadIncludes( int count, int index )

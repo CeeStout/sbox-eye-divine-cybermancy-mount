@@ -22,7 +22,14 @@ public readonly record struct BspModel( Vector3 Mins, Vector3 Maxs, Vector3 Orig
 
 public readonly record struct BspNode( int Plane, int Front, int Back, int FirstFace, int FaceCount, int Area );
 
-public readonly record struct BspLeaf( int Contents, int Cluster, int Area, int FirstLeafFace, int LeafFaceCount, int FirstLeafBrush, int LeafBrushCount );
+public readonly record struct BspLeaf( int Contents, int Cluster, int Area, int FirstLeafFace, int LeafFaceCount, int FirstLeafBrush, int LeafBrushCount,
+	Vector3 Mins = default, Vector3 Maxs = default );
+
+/// <summary>
+/// A sample of the light reaching a point from six directions (Source's ambient cube, in its +X -X +Y -Y +Z -Z
+/// order, linear), placed by fractions of its leaf's bounds.
+/// </summary>
+public readonly record struct BspAmbientSample( Vector3[] Cube, Vector3 Fraction );
 
 public readonly record struct BspBrush( int FirstSide, int SideCount, int Contents );
 
@@ -104,6 +111,9 @@ public sealed class BspFile
 	public BspOverlay[] Overlays { get; private init; } = [];
 	/// <summary>Lightmap samples (ColorRGBExp32), HDR when the map has them.</summary>
 	public byte[] Lighting { get; private init; } = [];
+	/// <summary>Per leaf, its ambient samples: a range of <see cref="AmbientSamples"/>.</summary>
+	public (int Count, int First)[] LeafAmbient { get; private init; } = [];
+	public BspAmbientSample[] AmbientSamples { get; private init; } = [];
 	public bool HdrLighting { get; private init; }
 	/// <summary>The embedded zip of map-specific content, or null.</summary>
 	public byte[] PakFile { get; private init; }
@@ -184,7 +194,13 @@ public sealed class BspFile
 			Areas = Array( 20, 8, o => (d.S32( o ), d.S32( o + 4 )) ),
 			AreaPortals = Array( 21, 12, o => ((int)d.U16( o ), (int)d.U16( o + 2 ), (int)d.U16( o + 4 ), (int)d.U16( o + 6 )) ),
 			PortalVertices = Array( 41, 12, o => d.Vec3( o ) ),
-			Leafs = Array( 10, leafSize, o => new BspLeaf( d.S32( o ), d.S16( o + 4 ), d.U16( o + 6 ) & 0x1FF, d.U16( o + 20 ), d.U16( o + 22 ), d.U16( o + 24 ), d.U16( o + 26 ) ) ),
+			Leafs = Array( 10, leafSize, o => new BspLeaf( d.S32( o ), d.S16( o + 4 ), d.U16( o + 6 ) & 0x1FF, d.U16( o + 20 ), d.U16( o + 22 ), d.U16( o + 24 ), d.U16( o + 26 ),
+				new Vector3( d.S16( o + 8 ), d.S16( o + 10 ), d.S16( o + 12 ) ), new Vector3( d.S16( o + 14 ), d.S16( o + 16 ), d.S16( o + 18 ) ) ) ),
+			// Version 20 keeps leaf ambient lighting in its own lumps: an index per leaf, and 28-byte samples.
+			LeafAmbient = Array( hdr && lumps[51].Length > 0 ? 51 : 52, 4, o => ((int)d.U16( o ), (int)d.U16( o + 2 )) ),
+			AmbientSamples = Array( hdr && lumps[55].Length > 0 ? 55 : 56, 28, o => new BspAmbientSample(
+				[RgbExp( d, o ), RgbExp( d, o + 4 ), RgbExp( d, o + 8 ), RgbExp( d, o + 12 ), RgbExp( d, o + 16 ), RgbExp( d, o + 20 )],
+				new Vector3( d.U8( o + 24 ), d.U8( o + 25 ), d.U8( o + 26 ) ) / 255f ) ),
 			Edges = Array( 12, 4, o => ((int)d.U16( o ), (int)d.U16( o + 2 )) ),
 			SurfEdges = Array( 13, 4, o => d.S32( o ) ),
 			Models = Array( 14, 48, o => new BspModel( d.Vec3( o ), d.Vec3( o + 12 ), d.Vec3( o + 24 ), d.S32( o + 36 ), d.S32( o + 40 ), d.S32( o + 44 ) ) ),
@@ -204,6 +220,13 @@ public sealed class BspFile
 			Overlays = Array( 45, 352, o => ReadOverlay( d, o ) ),
 		};
 		return file;
+	}
+
+	/// <summary>A ColorRGBExp32 as linear light.</summary>
+	static Vector3 RgbExp( BinarySpan d, int o )
+	{
+		float scale = MathF.Pow( 2, (sbyte)d.U8( o + 3 ) ) / 255f;
+		return new Vector3( d.U8( o ), d.U8( o + 1 ), d.U8( o + 2 ) ) * scale;
 	}
 
 	static BspOccluder[] ReadOccluders( BinarySpan d, (int Offset, int Length, int Version, int Uncompressed) lump, Vector3[] vertices )
@@ -386,6 +409,30 @@ public sealed class BspFile
 			node = Vector3.Dot( plane.Normal, point ) - plane.Distance >= 0 ? n.Front : n.Back;
 		}
 		return node < 0 ? -node - 1 : -1;
+	}
+
+	/// <summary>Whether the segment from <paramref name="a"/> to <paramref name="b"/> passes through a solid leaf.</summary>
+	public bool LineBlocked( Vector3 a, Vector3 b, int headNode = 0 ) => Blocked( headNode, a, b, 0 );
+
+	bool Blocked( int node, Vector3 a, Vector3 b, int depth )
+	{
+		if ( depth > 256 ) return false;
+		if ( node < 0 )
+		{
+			int leaf = -node - 1;
+			return (uint)leaf < Leafs.Length && (Leafs[leaf].Contents & ContentsSolid) != 0;
+		}
+		if ( node >= Nodes.Length ) return false;
+		var n = Nodes[node];
+		var plane = Planes[n.Plane];
+		float da = Vector3.Dot( plane.Normal, a ) - plane.Distance;
+		float db = Vector3.Dot( plane.Normal, b ) - plane.Distance;
+		if ( da >= 0 && db >= 0 ) return Blocked( n.Front, a, b, depth + 1 );
+		if ( da < 0 && db < 0 ) return Blocked( n.Back, a, b, depth + 1 );
+		var mid = a + (b - a) * (da / (da - db));
+		return da >= 0
+			? Blocked( n.Front, a, mid, depth + 1 ) || Blocked( n.Back, mid, b, depth + 1 )
+			: Blocked( n.Back, a, mid, depth + 1 ) || Blocked( n.Front, mid, b, depth + 1 );
 	}
 
 	/// <summary>Every leaf below a node.</summary>

@@ -35,11 +35,24 @@ public sealed partial class EyeMapLogic : Component
 	{
 		checkLights = 30;
 		if ( IsProxy ) return;
+		EnsureNavMesh();
 		var nodes = GetComponentsInChildren<EyeMapEntity>().ToArray();
 		foreach ( var node in nodes ) Register( node );
 		foreach ( var node in nodes ) if ( node.Kind == "point_template" ) node.PrepareTemplate();
 		foreach ( var node in nodes ) node.Begin();
 		foreach ( var node in nodes ) node.Connect();
+	}
+
+	/// <summary>
+	/// The mount's map scenes ask for a navigation mesh, but a game may load the map into a scene of its own
+	/// that has none, leaving NPCs unable to move. Generate one from the map's collision in that case.
+	/// </summary>
+	void EnsureNavMesh()
+	{
+		var nav = Scene.NavMesh;
+		if ( nav is null || Scene.IsEditor || nav.IsEnabled || nav.IsGenerating ) return;
+		nav.GenerateLinks = true;
+		_ = nav.Generate( Scene.PhysicsWorld );
 	}
 
 	internal void Register( EyeMapEntity node )

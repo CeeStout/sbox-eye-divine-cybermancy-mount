@@ -55,6 +55,8 @@ internal static class ResourceRegistry
 				case ".bsp":
 					if ( !path.StartsWith( "maps/", StringComparison.Ordinal ) ) break;
 					context.Add( ResourceType.Scene, path, new MapLoader( path ) );
+					// The same level without its story, to play in without dialogue and NPCs: maps/x_scriptless.bsp.scene.
+					context.Add( ResourceType.Scene, path[..^4] + "_scriptless.bsp", new MapLoader( path, scripted: false ) );
 					Count( "maps" );
 					break;
 			}

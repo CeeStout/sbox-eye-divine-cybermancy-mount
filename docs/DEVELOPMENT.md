@@ -77,7 +77,10 @@ as fallbacks.
   is stored as its own section) and delta animations. Quaternions are kept in the same hemisphere as the
   previous frame because the engine blends component-wise. One-frame sequences get a second identical frame.
 - `$includemodel` libraries are read once per file and matched by bone name (`AnimationCache`).
-- PHY solids become physics bodies. Ragdoll constraints become ball joints with limits.
+- PHY solids become physics bodies. Ragdoll constraints become ball joints with limits. Bodies no
+  constraint joins get a collision exclusion: posed hulls overlap (arms at the hips) and otherwise wedge
+  the ragdoll upright. Hulls over 44 points are simplified with IVR, as the engine's own importer does;
+  unsimplified they were dropped (character heads had no shape).
 - Blend sequences: the sequence name plays the grid's centre cell; every cell is added as
   `name@column_row`. All sequences are added before any cell, so cells can't use up the per-model frame
   budget (`MaxFramesPerModel`) before a later sequence.
@@ -129,6 +132,7 @@ These cost time to discover. Check them again when the engine updates.
 | Scene deserialization looks up `mount://` names in the mount's file table first and warns for each miss | Runtime map resources use the `eye_runtime/` prefix |
 | `SoundFile.IsLoaded` is false until `LoadAsync()`/`Preload()` | Normal lazy loading, not a failure |
 | `GC.*` APIs are not allowed in mount code | Memory is measured from outside (the diagnostics harness) |
+| `LightProbeVolume.Texture` is an RGBA16F volume, grid x × y × (z·6): one run of z slices per face, faces +X +Y +Z −X −Y −Z, in the volume's local space (verified with colour tests) | `AmbientProbes` resamples the BSP's leaf ambient cubes into it; the texture is named so the serialized scene finds it |
 | `SoundEvent.Decibels` is obsolete | Source sound levels become `Distance` |
 
 ## Diagnostics
@@ -196,8 +200,11 @@ It contains `EYE/package.local.eye.dll`, `Install.bat`, `Uninstall.bat`, `tools/
 The mount registers prefabs from the local weapon manifest, scripts and modding FGD.
 `EntityResources` selects classes, `EntityPrefabs` builds their components lazily, and
 `EyeWeapon` and `EyeNpc` extend the engine combat classes. Both view and world parts use
-`EyeViewModel`. Only the view part belongs on the camera. Weapon clip sizes come from
-scripts where present, animation timings from MDL data and combat tuning from the mount.
+`EyeViewModel`. Only the view part belongs on the camera. Clip, rate, cone, pellets, damage
+and view kick come from `WeaponStats`, a table read from E.Y.E.'s weapon classes in `bin/server.dll`
+(damage ÷ 10, a mount scale). Sights, sprint poses, recoil sequences and animation-event sounds
+(`AE_CL_PLAYSOUND`, event 5004) come from the view model's sequences; zoom amounts are mount defaults.
+Maps also register `maps/<map>_scriptless.bsp.scene`, built without `MapLoader.IsStoryEntity` classes.
 Without a matching ammo resource the host can provide unlimited reserve ammunition.
 
 `EyeMapLogic` belongs to one imported world. It indexes names before firing initial outputs.

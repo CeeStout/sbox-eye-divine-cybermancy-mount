@@ -98,6 +98,8 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 		bool fires = view.First( "ACT_VM_PRIMARYATTACK" ) is not null || !weapon.PlayerUsable;
 		bool swings = view.First( "ACT_VM_HITCENTER", "ACT_VM_MISSCENTER" ) is not null;
 		var handling = Handling( script, fires );
+		// E.Y.E.'s own clip, rate, spread, damage and kick, read from its weapon code; the handling defaults fill the rest.
+		var stats = handling == WeaponHandling.Melee ? null : WeaponStats.Find( script.ClassName );
 		var worldMdl = MdlFile.Read( Host.Content.Read( script.WorldModel ) );
 		var bind = worldMdl.BindPose();
 
@@ -113,6 +115,7 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 			var root = new GameObject( true, weapon.Id );
 			var w = root.AddComponent<EyeWeapon>();
 			w.DisplayName = weapon.Title;
+			w.DisplayIcon = Icon( script.ClassName );
 			w.UsableByNpcs = true;
 			w.HoldType = handling.HoldType;
 			w.NpcStance = Stance( script, handling );
@@ -126,27 +129,35 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 			w.MeleeDelay = WeaponHandling.Melee.Delay;
 
 			w.UsesAmmo = !melee;
-			w.ClipMaxSize = script.ClipSize > 0 ? script.ClipSize : Math.Max( 1, handling.Clip );
+			w.ClipMaxSize = stats?.Clip ?? (script.ClipSize > 0 ? script.ClipSize : Math.Max( 1, handling.Clip ));
 			w.StartingAmmo = script.DefaultClip > 0 ? script.DefaultClip : w.ClipMaxSize;
-			w.PrimaryDelay = handling.Delay;
-			w.PrimaryAutomatic = handling.Automatic;
+			w.PrimaryDelay = stats?.Interval ?? handling.Delay;
+			w.PrimaryAutomatic = stats?.Automatic ?? handling.Automatic;
+			if ( stats is not null )
+			{
+				w.Kick = stats.Kick;
+				w.FireMode = stats.Mode;
+				w.AltDelay = stats.AltInterval;
+			}
+			w.AimZoom = SightZoom( view );
 			w.SecondaryDelay = WeaponHandling.Melee.Delay;
 			w.Ballistics = new BaseCombatWeapon.BallisticConfig
 			{
-				Damage = handling.Damage,
-				Pellets = handling.Pellets,
+				Damage = stats is { DamageMax: > 0 } ? stats.Damage : handling.Damage,
+				Pellets = stats?.Pellets ?? handling.Pellets,
 				Range = melee ? 80 : 8192,
 				Force = 300,
-				SpreadBase = handling.Spread,
-				SpreadGrowth = handling.SpreadGrowth,
+				// Source's bullet cone is fixed; the view kick is what throws sustained fire off.
+				SpreadBase = stats is not null ? new Vector2( stats.SpreadDegrees, stats.SpreadDegrees ) : handling.Spread,
+				SpreadGrowth = stats is not null ? Vector2.Zero : handling.SpreadGrowth,
 				SpreadRecovery = 0.25f,
 			};
 			w.Npc = new BaseCombatWeapon.NpcUsage
 			{
 				MinRange = handling.NpcMinRange,
 				MaxRange = handling.NpcMaxRange,
-				BurstMin = handling.BurstMin,
-				BurstMax = handling.BurstMax,
+				BurstMin = Math.Min( stats?.BurstMin ?? handling.BurstMin, Math.Max( 1, w.ClipMaxSize ) ),
+				BurstMax = Math.Min( stats?.BurstMax ?? handling.BurstMax, Math.Max( 1, w.ClipMaxSize ) ),
 				RestMin = handling.RestMin,
 				RestMax = handling.RestMax,
 			};
@@ -197,6 +208,38 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 			root.AddComponent<Rigidbody>();
 		}
 		return builder.Create();
+	}
+
+	/// <summary>Field of view fractions for the sight levels the view model has: iron sight, then scope zooms (mount defaults).</summary>
+	internal const float IronZoom = 0.8f, ScopeZoom1 = 0.5f, ScopeZoom2 = 0.25f;
+
+	internal static List<float> SightZoom( List<SequenceInfo> view )
+	{
+		var zoom = new List<float>();
+		if ( view.Named( "ironidle" ) is not null ) zoom.Add( IronZoom );
+		if ( view.Named( "z1idle" ) is not null ) zoom.Add( ScopeZoom1 );
+		if ( view.Named( "z2idle" ) is not null ) zoom.Add( ScopeZoom2 );
+		return zoom;
+	}
+
+	/// <summary>
+	/// The weapon selector icon: E.Y.E.'s inventory picture, materials/vgui/equipment/vgui_weapondefault_{name}.
+	/// A few classes go by another name there; the single BK13, which has none, shows the pair's.
+	/// </summary>
+	Texture Icon( string className )
+	{
+		var name = className.StartsWith( "weapon_", StringComparison.OrdinalIgnoreCase ) ? className[7..] : className;
+		name = name.ToLowerInvariant() switch
+		{
+			"sinkatana" => "katana",
+			"bk444_katana" => "444_katana",
+			"bk13" => "dual_bk13",
+			_ => name,
+		};
+		var path = Content.GameContent.Normalize( $"materials/vgui/equipment/vgui_weapondefault_{name}.vtf" );
+		if ( !Host.Content.Exists( path ) ) return null;
+		var texture = Texture.Load( MountPath( path + ".vtex" ), false );
+		return texture is { IsError: false } ? texture : null;
 	}
 
 	/// <summary>Turn from a Source biped right-hand bone frame to citizen hold_R. On all 22 E.Y.E. guns the barrel runs
@@ -263,6 +306,26 @@ internal sealed class WeaponPartLoader( WeaponDefinition weapon, bool viewModel 
 				part.ReloadSequence = table.First( "ACT_VM_RELOAD" )?.Name;
 				part.HitSequences = Names( table.ByActivity( "ACT_VM_HITCENTER" ).Concat( table.ByActivity( "ACT_VM_HITLEFT" ) ).Concat( table.ByActivity( "ACT_VM_HITRIGHT" ) ) );
 				part.MissSequences = Names( table.ByActivity( "ACT_VM_MISSCENTER" ).Concat( table.ByActivity( "ACT_VM_MISSLEFT" ) ).Concat( table.ByActivity( "ACT_VM_MISSRIGHT" ) ) );
+				part.RecoilSequences = new[] { "ACT_VM_RECOIL1", "ACT_VM_RECOIL2", "ACT_VM_RECOIL3" }.Select( a => table.First( a )?.Name ).Where( n => n is not null ).ToList();
+				part.AltFireSequence = table.First( "ACT_VM_SECONDARYATTACK" )?.Name;
+
+				// Sight levels in the order WeaponPrefabLoader.SightZoom gives them; E.Y.E.'s models name them alike.
+				foreach ( var (raise, idle, fire) in new[] { ("idletoiron", "ironidle", "ironattack"), ("draw_z1", "z1idle", "z1attack"), ("draw_z2", "z2idle", "z2attack") } )
+				{
+					if ( table.Named( idle ) is null ) continue;
+					part.AimInSequences.Add( table.Named( raise )?.Name ?? "" );
+					part.AimIdleSequences.Add( table.Named( idle ).Name );
+					part.AimFireSequences.Add( table.Named( fire )?.Name ?? "" );
+				}
+				// The labels say which way these go (idletolow ends lowered); their activities are swapped in the models.
+				part.LowerSequence = table.Named( "idletolow" )?.Name;
+				part.LoweredIdleSequence = table.Named( "lowidle" )?.Name;
+				part.RaiseSequence = table.Named( "lowtoidle" )?.Name;
+
+				foreach ( var sequence in table.Where( s => s.Sounds is { Count: > 0 } ) )
+					foreach ( var (cycle, name) in sequence.Sounds )
+						if ( Sound( name ) is { } sound )
+							part.SoundCues.Add( new EyeSoundCue { Sequence = sequence.Name, Cycle = cycle, Sound = sound } );
 				if ( part.IdleSequence is not null )
 				{
 					renderer.Sequence.Name = part.IdleSequence;

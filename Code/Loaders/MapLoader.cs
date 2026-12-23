@@ -25,9 +25,16 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 	readonly Dictionary<(string, int), Material> surfaceMaterials = [];
 	MapStats stats;
 
-	public MapLoader( string file ) => this.file = file;
+	/// <summary>False for the map without its story: no NPCs, dialogue, cutscenes, missions or start-up scripts.</summary>
+	readonly bool scripted;
 
-	public override string Title => System.IO.Path.GetFileNameWithoutExtension( file );
+	public MapLoader( string file, bool scripted = true )
+	{
+		this.file = file;
+		this.scripted = scripted;
+	}
+
+	public override string Title => scripted ? MapName : $"{MapName} (scriptless)";
 
 	string MapName => System.IO.Path.GetFileNameWithoutExtension( file );
 
@@ -36,7 +43,22 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 	/// named outside mount:// on purpose: the engine resolves a mount:// name by asking the mount's file table
 	/// first, which doesn't have them, and warns once per resource when the scene is deserialized.
 	/// </summary>
-	string RuntimePath => $"eye_runtime/{System.IO.Path.ChangeExtension( file, null )}";
+	string RuntimePath => $"eye_runtime/{System.IO.Path.ChangeExtension( file, null )}{(scripted ? "" : "_scriptless")}";
+
+	/// <summary>
+	/// What the scriptless version leaves out: characters and what spawns them, dialogue, choreography, captions,
+	/// fades, missions and objectives, console commands, and the relays that start a level's script. Doors, lifts,
+	/// buttons, props, sounds and triggers stay, so the level still works as a place to play in.
+	/// </summary>
+	internal static bool IsStoryEntity( string classname )
+	{
+		classname = classname.ToLowerInvariant();
+		return classname.StartsWith( "npc_", StringComparison.Ordinal ) || classname.StartsWith( "point_eye", StringComparison.Ordinal )
+			|| classname is "dial_npc" or "scripted_sequence" or "logic_choreographed_scene" or "point_dialogue" or "game_text"
+				or "env_fade" or "point_clientcommand" or "point_servercommand" or "logic_auto" or "point_template" or "env_entity_maker"
+				or "ai_relationship" or "eye_relationship" or "eye_custmission" or "eye_tuto" or "info_objective" or "spawner_control"
+				or "reward_giver" or "point_viewcontrol" or "env_message" or "trigger_changelevel";
+	}
 
 	protected override void BuildScene()
 	{
@@ -55,6 +77,8 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 			var sky = SkyboxArea( entities );
 			BuildLightmaps( entities );
 			stats.Phase( "lightmaps", timer );
+			// After the lightmaps: their exposure comes from what logic_auto sets as the map starts.
+			if ( !scripted ) entities = entities.Where( e => !IsStoryEntity( e.ClassName ) ).ToList();
 
 			var world = new GameObject( true, "worldspawn" );
 			waterLod = entities.Any( e => e.ClassName == "water_lod_control" );
@@ -77,9 +101,11 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 			BuildEntities( world, entities, sky );
 			tokens = null;
 			BuildSky( world, entities );
+			stats.Phase( "entities", timer );
+			BuildAmbient( world );
 			logic.InitialLights = world.GetComponentsInChildren<Light>( true )
 				.Where( light => light.Enabled && light is PointLight or SpotLight ).ToList();
-			stats.Phase( "entities", timer );
+			stats.Phase( "ambient", timer );
 
 			Host.Report.Success( "map" );
 			Host.Report.Time( "map", timer.Elapsed.TotalMilliseconds );
