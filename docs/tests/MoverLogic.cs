@@ -17,6 +17,11 @@ EyeMount.Entities.EyeMapEntity Node( string kind, Vector3 at, params string[] da
 	return n;
 }
 var report = new List<string>();
+// Movers step with physics, which a slow editor runs behind real time: wait for the outcome, up to a limit.
+async Task Until( Func<bool> done )
+{
+	for ( int i = 0; i < 160 && !done(); i++ ) await Task.Delay( 50 );
+}
 var p = player.WorldPosition;
 var right = player.EyeAngles.WithPitch( 0 ).ToRotation().Right;
 // A slab 72 units to the side of the player, opening sideways through them.
@@ -53,7 +58,7 @@ try
 	// Door blocking: opening into the player must reverse and fire OnBlockedOpening.
 	player.WorldPosition = p;
 	plain.Input( "Open" );
-	await Task.Delay( 1500 );
+	await Until( () => flagPlain.IsActiveOnMap && plain.WorldPosition.Distance( p + right * 72 + Vector3.Up * 40 ) < 1 );
 	var offset = plain.WorldPosition.Distance( p + right * 72 + Vector3.Up * 40 );
 	report.Add( flagPlain.IsActiveOnMap && offset < 1 ? "door reversed when blocked" : $"FAIL door blocked={flagPlain.IsActiveOnMap} offset={offset:0.0}" );
 
@@ -61,7 +66,7 @@ try
 	plain.GameObject.Destroy();
 	player.WorldPosition = p;
 	forced.Input( "Open" );
-	await Task.Delay( 1500 );
+	await Until( () => forced.WorldPosition.Distance( p + right * 72 + Vector3.Up * 40 ) > 140 );
 	var travel = forced.WorldPosition.Distance( p + right * 72 + Vector3.Up * 40 );
 	report.Add( travel > 140 ? "forceclosed door kept moving" : $"FAIL forceclosed moved {travel:0.0}" );
 
