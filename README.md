@@ -13,7 +13,8 @@ of [E.Y.E.: Divine Cybermancy](https://store.steampowered.com/app/91700/) in s&b
 | Paths | `mount://eye/<original path>`, e.g. `mount://eye/models/eye/culterm.mdl.vmdl` |
 
 No game files are included in this repository. The mount reads your local installation when you enable it,
-converts each asset in memory the first time it's used, and never writes to the game folder.
+converts each asset in memory the first time it's used, and never writes to the game folder. The only images
+here are two map thumbnails (see [Legal](#legal)).
 
 The 161 map entity classes and how far each is supported are listed in [docs/ENTITIES.md](docs/ENTITIES.md).
 
@@ -54,6 +55,8 @@ You can also open `.sbproj` in the s&box editor, which compiles `Code/` and regi
 
 Once mounted, the game's content shows up in the Asset Browser under the `eye` mount, in its original
 folder layout:
+
+Maps appear in the Sandbox map selector with the game's own menu pictures.
 
 | Content | Where | Resource |
 |---|---|---|
@@ -128,15 +131,20 @@ Check the [entity inventory](docs/ENTITIES.md) before relying on a particular cl
 partial Source behavior. It does not supply a campaign, save system, economy or hacking. Map console commands
 are ignored. Effects are approximations and some English localization keys have no usable text.
 
-## Troubleshooting
+## Known issues
 
-- **The sky, fog or brightness look different from the game.** Addons that control the environment, such as
-  weather or time-of-day systems, replace a map's sky and fog and change exposure. Try the map with them off.
-- **Characters, weapons and rooms are almost black.** The Sandbox game's environment (time of day) system
-  treats a map's lights as lamps and switches them off (seen at its default 10:00 with the lamps rule on).
-  With that system disabled the map's lights stay on. The mount's ambient probes still light the map dimly
-  without them.
+- **Fog, sky or lighting look different from the game in Sandbox.** The Sandbox game's own environment system
+  (time of day and weather) runs on every map. It writes its own fog into the map's fog: on cc_purge the fog
+  became light blue from -400 to 24000 units instead of the map's dark grey from -300 to 2500. By default it
+  also treats a map's lights as lamps and switches them off in daytime. With that system disabled, each map
+  keeps its own fog and lights. Weather and time-of-day addons do the same. The mount's ambient probes still
+  light a map dimly when its lights are off.
+- **No 444 Bear Killer mode change.** The game's second mode for it changes no damage, rate or bullets (see
+  [Weapons](#weapons)).
+- **Interceptors are missing.** The flying npc_interceptor needs flight the engine's ground NPCs don't have.
 - **Ragdolls or gore behave oddly.** Ragdoll and gore addons take over the mount's ragdolls. Try without them.
+
+## Troubleshooting
 
 - **The mount isn't listed at all.** Check that `<s&box>\mounts\EYE\package.local.eye.dll` exists, and that
   s&box was restarted after installing.
@@ -156,10 +164,26 @@ This is an unofficial, fan-made tool. It isn't affiliated with or endorsed by St
 *E.Y.E.: Divine Cybermancy* and its content belong to their owners.
 
 The mount only works with a legitimately installed copy of the game. It doesn't include, download,
-redistribute or modify any game content, and it doesn't bypass Steam ownership or DRM. Don't publish game
+redistribute or modify any game files, and it doesn't bypass Steam ownership or DRM. Don't publish game
 content converted with it. Content stays in your game install and is converted in memory on your machine.
+
+The exception is `Mounts/eye/thumbs/maps/`: map selector pictures for cc_point, the one map the game ships
+no menu picture for, taken with s&box's own `mount_generatethumb` tool in the layout official mounts use.
+Every other map's picture is the game's own, read from your install.
+
+## Credits
+
+- Streum On Studio, for E.Y.E.: Divine Cybermancy.
+- [Facepunch](https://sbox.game), for s&box and its game mount system.
+
+## License
+
+The mount's code is under the [MIT License](LICENSE). The license doesn't cover E.Y.E.: Divine Cybermancy or
+its content.
 
 ## Development
 
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) covers the architecture, the file formats, the diagnostics tool
 and how to test against a real install.
+[docs/OFFICIAL_MOUNT.md](docs/OFFICIAL_MOUNT.md) has notes and a draft for offering it to Facepunch's official
+mounts.

@@ -209,6 +209,24 @@ fire code does with mode 4, and `WeaponStats.FireLoops` the sound slots it loops
 Autoplay delta sequences (`STUDIO_AUTOPLAY | STUDIO_DELTA`, the sights' `viseur_autoplay`) become
 `EyeBoneTrack`s that `EyeViewModel` adds to the animated bones each frame. `SetBoneTransform` takes a
 transform relative to the renderer, although the engine documents it as world space.
+Controls follow the game's: Attack2 aims, Use switches the fire mode (`EyeWeapon.LookingAtUsable` leaves Use
+to pressables under the crosshair), the dual BK13 (`EyeWeapon.OffhandGun`; its view model's second muzzle,
+`muzzledual`, marks it) fires its left gun on Attack2 and both guns through `ACT_VM_AUTO`, and blades block on
+Attack2 with `ACT_VM_PARADECENTER1`. Blocking scales hits in an `IDamageable.IEvents.OnDamaging` listener on the
+weapon; that only reaches damageables that publish the event, as the Sandbox player does.
+
+NPC crews are factions (`eye_federal`, `eye_jian`, `eye_culter`, `eye_bandit`, `eye_streum`), each friendly to
+itself. The players' crew (point_EYEFaction: Culter unless Jian) sides with players. `EyeNpc.OnDamaged` drops the
+engine's grudge against an attacker its faction likes, so crossfire doesn't split a crew. Map NPCs and spawners
+apply `classave` (My Crew) and their stance keys through `EyeNpc.ApplyMapKeys`. Relationship entities stay on
+once applied (`EyeMapLogic.relations`) so later spawns get them, and EYE_relationship's `class` targets a whole
+crew. Makers with `PlayerArea` spawn at `info_spawn_streum` points.
+
+Map selector pictures: `MapLoader.GetThumbnail` returns the game's `materials/vgui/maps/menu_thumb_<map>`
+(borrowing the br_ or cc_ map's for tm_, cm_cu_ and cm_ variants). Maps without one use
+`Mounts/eye/thumbs/maps/<map>.bsp.scene.png`, made with s&box's `mount_generatethumb` command, the layout
+Facepunch's mounts use. `Build` copies them into the build's `Assets/eye_thumbs`, which s&box mounts for an
+installed mount; mount code can't reach the engine's internal thumbs file system.
 Maps also register `maps/<map>_scriptless.bsp.scene`, built without `MapLoader.IsStoryEntity` classes.
 Without a matching ammo resource the host can provide unlimited reserve ammunition.
 
