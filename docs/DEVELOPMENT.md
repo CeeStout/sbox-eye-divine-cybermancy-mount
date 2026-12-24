@@ -162,6 +162,7 @@ These cost time to discover. Check them again when the engine updates.
 | `BaseCombatWeapon.AutoReload` reloads only from `DryFire`, on a trigger pull with an empty magazine | `EyeWeapon.ReloadWhenEmpty` |
 | A `UseHitboxes` trace returns whichever is closer, a collider or a hitbox; the NPC hull box is closer | `EyeWeapon.BulletTrace` looks past hulls |
 | A bone added to `ModelBuilder` without bounds is a zero-size box, and an animated model's bounds are its bones' boxes | `ModelLoader.BoneBounds` (see Models above) |
+| Particle sizes don't follow their GameObject's world scale; view models render through the camera's near plane (1 unit) like anything else | Scaled view models parent effects to unscaled stand-ins, and their scale keeps the nearest geometry clear of the near plane |
 | A prefab's icon is fitted to `GameObject.GetBounds()`, which takes in colliders and triggers; mount prefab icons are cached by path, so a better framing never reaches a cached icon | Spawnable prefabs carry a `ThumbnailCamera` framed on the drawn model (see Spawnable content); adding it also changes the cache key |
 
 ## Diagnostics
@@ -231,7 +232,10 @@ It contains `EYE/package.local.eye.dll`, `Install.bat`, `Uninstall.bat`, `tools/
 The mount registers prefabs from the local weapon manifest, scripts and modding FGD.
 `EntityResources` selects classes, `EntityPrefabs` builds their components lazily, and
 `EyeWeapon` and `EyeNpc` extend the engine combat classes. Both view and world parts use
-`EyeViewModel`. Only the view part belongs on the camera. Each spawnable prefab has a `ThumbnailCamera` child
+`EyeViewModel`. Only the view part belongs on the camera. The view part is scaled toward the camera
+(`WeaponPartLoader.ViewScale`), which leaves the picture unchanged but puts the muzzle behind the Sandbox
+flashlight, 16 units in front of the eyes; muzzle flashes and tracers come from full-size stand-ins. Past 100 degrees of field of view the view model is
+drawn larger, up to `WideViewScale` at 120, so the hands nearest the camera stay clear of its near plane. Each spawnable prefab has a `ThumbnailCamera` child
 (`EntityPrefabLoader.AddThumbnailCamera`) at the angle the Sandbox spawn menu draws mounted prefabs from, fitted
 to the model's drawn vertices in the pose its icon shows (`ModelLoader.DrawnPoints`: an NPC's idle, otherwise
 the default sequence), so every icon fills its frame the same way whatever its hull or trigger. Clip, rate, cone, pellets, damage

@@ -423,6 +423,8 @@ internal sealed class WeaponPartLoader( WeaponDefinition weapon, bool viewModel 
 					renderer.Sequence.Name = part.IdleSequence;
 					renderer.Sequence.Looping = true;
 				}
+				(part.ViewScale, part.WideViewScale) = ViewScale( path, part.IdleSequence );
+				child.LocalScale = part.ViewScale;
 			}
 			else
 			{
@@ -431,6 +433,41 @@ internal sealed class WeaponPartLoader( WeaponDefinition weapon, bool viewModel 
 			}
 		}
 		return builder.Create();
+	}
+
+	/// <summary>How far in front of the camera the scaled view model's muzzle sits in its idle pose (mount default).</summary>
+	const float ViewReach = 11.5f;
+
+	/// <summary>The closest the scaled view model's visible geometry comes to the camera, kept clear of its near plane.</summary>
+	const float ViewNearest = 1.2f;
+
+	/// <summary>
+	/// The scale a view model is drawn at, toward the camera it sits on. Scaling toward the eye leaves the picture
+	/// unchanged, and the long E.Y.E. guns reach 30 to 60 units out: past the Sandbox flashlight, which shines from
+	/// 16 units in front of the eyes and lit their barrels up. Scaled, the muzzle sits behind the light. The idle
+	/// pose's muzzle (else the furthest vertex, for blades) decides it, with room for sequences that reach further.
+	/// Returns the scale for fields of view up to 100 degrees across, and the one for 120 (no nearer than the first).
+	/// </summary>
+	(float Scale, float Wide) ViewScale( string file, string idle )
+	{
+		var points = ModelLoader.DrawnPoints( Host, file, idle );
+		if ( points is null || Host.Content.Read( file ) is not { } bytes ) return (1, 1);
+		var mdl = MdlFile.Read( bytes );
+		var pose = ModelAnimations.FirstFrame( Host, file, mdl, idle );
+		float reach = pose is null ? 0 : mdl.Attachments
+			.Where( a => a.Name.StartsWith( "muzzle", StringComparison.OrdinalIgnoreCase ) && a.Bone >= 0 && a.Bone < pose.Length )
+			.Select( a => pose[a.Bone].PointToWorld( a.Position ).x ).DefaultIfEmpty( 0 ).Max();
+		if ( reach <= 0 ) reach = points.Max( p => p.x );
+		if ( reach <= ViewReach ) return (1, 1);
+		// Nearest geometry in view across a field of view at 16:9: 100 degrees (Sandbox's default is 90), and 120.
+		float Fit( float tanAcross, float tanUp )
+		{
+			var nearest = points.Where( p => p.x > 0.01f && MathF.Abs( p.y ) < p.x * tanAcross && MathF.Abs( p.z ) < p.x * tanUp )
+				.Select( p => p.x ).DefaultIfEmpty( ViewNearest ).Min();
+			return Math.Clamp( ViewReach / reach, Math.Min( 1, ViewNearest / nearest ), 1 );
+		}
+		float scale = Fit( 1.2f, 0.7f );
+		return (scale, Math.Max( scale, Fit( 1.732f, 0.974f ) ));
 	}
 }
 

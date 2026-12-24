@@ -80,6 +80,22 @@ public sealed class EyeViewModel : BaseWeaponModel
 	/// <summary>The attachment muzzle effects come from, made into an object the first time it's needed.</summary>
 	[Property] public string MuzzleAttachment { get; set; } = "muzzle";
 
+	/// <summary>
+	/// The scale the view model is drawn at toward the camera (see WeaponPartLoader.ViewScale): the same picture,
+	/// with the gun behind the player's flashlight. Muzzle flashes and tracers come from where the muzzle would be
+	/// at full size, so they look as they would unscaled.
+	/// </summary>
+	[Property] public float ViewScale { get; set; } = 1;
+
+	/// <summary>
+	/// The scale that keeps the view model clear of the camera's near plane at 120 degrees across (Sandbox's widest
+	/// field of view); between 100 and 120 degrees the view model is drawn between the two scales.
+	/// </summary>
+	[Property] public float WideViewScale { get; set; } = 1;
+
+	float scale = -1;
+	float Scale => scale > 0 ? scale : ViewScale;
+
 	string playing;
 	bool returnsToIdle;
 	bool reversed;
@@ -89,6 +105,7 @@ public sealed class EyeViewModel : BaseWeaponModel
 	bool lowered;
 	bool blocking;
 	GameObject mainMuzzle, offhandMuzzle;
+	GameObject mainFullSize, offhandFullSize;
 
 	static string At( List<string> list, int index ) => list is not null && index >= 0 && index < list.Count && !string.IsNullOrEmpty( list[index] ) ? list[index] : null;
 
@@ -137,8 +154,54 @@ public sealed class EyeViewModel : BaseWeaponModel
 	public void SelectMuzzle( bool offhand )
 	{
 		ResolveMuzzle();
-		var muzzle = offhand && offhandMuzzle.IsValid() ? offhandMuzzle : mainMuzzle;
+		var muzzle = offhand && offhandMuzzle.IsValid() ? OffhandMuzzle : MainMuzzle;
 		if ( muzzle.IsValid() ) MuzzleGameObject = muzzle;
+	}
+
+	GameObject MainMuzzle => Scale < 1 ? mainFullSize : mainMuzzle;
+	GameObject OffhandMuzzle => Scale < 1 ? offhandFullSize : offhandMuzzle;
+
+	/// <summary>An unscaled stand-in for a muzzle attachment, where it would be with the view model at full size.</summary>
+	GameObject FullSize( GameObject attachment, GameObject current )
+	{
+		if ( !attachment.IsValid() ) return null;
+		var stand = current;
+		if ( !stand.IsValid() )
+		{
+			stand = new GameObject( GameObject, true, attachment.Name + " (full size)" );
+			stand.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
+		}
+		var local = WorldTransform.ToLocal( attachment.WorldTransform );
+		stand.LocalTransform = new Transform( local.Position / Scale, local.Rotation );
+		return stand;
+	}
+
+	/// <summary>Draw the view model at the scale for the camera's field of view (see <see cref="WideViewScale"/>).</summary>
+	void UpdateScale()
+	{
+		if ( !Renderer.IsValid() || WideViewScale <= ViewScale ) return;
+		float target = ViewScale;
+		if ( Scene.Camera is { Orthographic: false } camera )
+		{
+			// The tangent of half the vertical field of view: 0.7 at 100 degrees across at 16:9, 0.974 at 120.
+			float tan = MathF.Tan( camera.FieldOfView.Clamp( 1f, 179f ).DegreeToRadian() * 0.5f );
+			if ( camera.FovAxis == CameraComponent.Axis.Horizontal )
+			{
+				var rect = camera.ScreenRect;
+				tan = rect.Width > 0 && rect.Height > 0 ? tan * rect.Height / rect.Width : tan * 9f / 16f;
+			}
+			target = MathX.Lerp( ViewScale, WideViewScale, Math.Clamp( (tan - 0.7f) / (0.974f - 0.7f), 0f, 1f ) );
+		}
+		if ( scale == target ) return;
+		scale = target;
+		Renderer.LocalScale = target;
+	}
+
+	void UpdateFullSize()
+	{
+		if ( Scale >= 1 ) return;
+		mainFullSize = FullSize( mainMuzzle, mainFullSize );
+		offhandFullSize = FullSize( offhandMuzzle, offhandFullSize );
 	}
 
 	public override void OnDeploy()
@@ -162,12 +225,12 @@ public sealed class EyeViewModel : BaseWeaponModel
 		var hand = weapon?.ShotHand ?? EyeHand.Main;
 		SelectMuzzle( hand == EyeHand.Offhand );
 		base.OnAttack( hitPoint, origin );
-		if ( hand == EyeHand.Both && offhandMuzzle.IsValid() )
+		if ( hand == EyeHand.Both && OffhandMuzzle.IsValid() )
 		{
 			// The left gun's flash and brass as well.
-			MuzzleGameObject = offhandMuzzle;
+			MuzzleGameObject = OffhandMuzzle;
 			base.OnAttack( hitPoint, origin );
-			MuzzleGameObject = mainMuzzle;
+			MuzzleGameObject = MainMuzzle;
 		}
 
 		string sequence = hand switch
@@ -219,7 +282,9 @@ public sealed class EyeViewModel : BaseWeaponModel
 	protected override void OnPreRender()
 	{
 		base.OnPreRender();
+		UpdateScale();
 		ApplyAutoplay();
+		UpdateFullSize();
 	}
 
 	// ---- Autoplay layers ------------------------------------------------------------------------------------
@@ -310,7 +375,8 @@ public sealed class EyeViewModel : BaseWeaponModel
 		if ( !Renderer.IsValid() ) return;
 		if ( !mainMuzzle.IsValid() && !string.IsNullOrEmpty( MuzzleAttachment ) ) mainMuzzle = Renderer.GetAttachmentObject( MuzzleAttachment );
 		if ( !offhandMuzzle.IsValid() && !string.IsNullOrEmpty( OffhandMuzzleAttachment ) ) offhandMuzzle = Renderer.GetAttachmentObject( OffhandMuzzleAttachment );
-		if ( !MuzzleGameObject.IsValid() ) MuzzleGameObject = mainMuzzle;
+		UpdateFullSize();
+		if ( !MuzzleGameObject.IsValid() ) MuzzleGameObject = MainMuzzle;
 	}
 
 	static string Pick( List<string> names ) => names is { Count: > 0 } ? names[Random.Shared.Next( names.Count )] : null;
