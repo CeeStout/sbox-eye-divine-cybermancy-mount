@@ -57,31 +57,31 @@ public static class PixelDecoder
 					if ( r == 0 && g == 0 && b == 255 ) { a = 0; b = 0; }
 					break;
 				case VtfFormat.RGB565:
-				{
-					int v = BinaryPrimitives.ReadUInt16LittleEndian( s[(i * 2)..] );
-					r = Expand5( v >> 11 ); g = Expand6( v >> 5 ); b = Expand5( v );
-					break;
-				}
+					{
+						int v = BinaryPrimitives.ReadUInt16LittleEndian( s[(i * 2)..] );
+						r = Expand5( v >> 11 ); g = Expand6( v >> 5 ); b = Expand5( v );
+						break;
+					}
 				case VtfFormat.BGR565:
-				{
-					int v = BinaryPrimitives.ReadUInt16LittleEndian( s[(i * 2)..] );
-					b = Expand5( v >> 11 ); g = Expand6( v >> 5 ); r = Expand5( v );
-					break;
-				}
+					{
+						int v = BinaryPrimitives.ReadUInt16LittleEndian( s[(i * 2)..] );
+						b = Expand5( v >> 11 ); g = Expand6( v >> 5 ); r = Expand5( v );
+						break;
+					}
 				case VtfFormat.BGRX5551:
 				case VtfFormat.BGRA5551:
-				{
-					int v = BinaryPrimitives.ReadUInt16LittleEndian( s[(i * 2)..] );
-					b = Expand5( v ); g = Expand5( v >> 5 ); r = Expand5( v >> 10 );
-					if ( format == VtfFormat.BGRA5551 ) a = (byte)((v & 0x8000) != 0 ? 255 : 0);
-					break;
-				}
+					{
+						int v = BinaryPrimitives.ReadUInt16LittleEndian( s[(i * 2)..] );
+						b = Expand5( v ); g = Expand5( v >> 5 ); r = Expand5( v >> 10 );
+						if ( format == VtfFormat.BGRA5551 ) a = (byte)((v & 0x8000) != 0 ? 255 : 0);
+						break;
+					}
 				case VtfFormat.BGRA4444:
-				{
-					int v = BinaryPrimitives.ReadUInt16LittleEndian( s[(i * 2)..] );
-					b = (byte)((v & 0xF) * 17); g = (byte)(((v >> 4) & 0xF) * 17); r = (byte)(((v >> 8) & 0xF) * 17); a = (byte)(((v >> 12) & 0xF) * 17);
-					break;
-				}
+					{
+						int v = BinaryPrimitives.ReadUInt16LittleEndian( s[(i * 2)..] );
+						b = (byte)((v & 0xF) * 17); g = (byte)(((v >> 4) & 0xF) * 17); r = (byte)(((v >> 8) & 0xF) * 17); a = (byte)(((v >> 12) & 0xF) * 17);
+						break;
+					}
 				case VtfFormat.I8: r = g = b = s[i]; break;
 				case VtfFormat.P8: r = g = b = s[i]; break;
 				case VtfFormat.A8: r = g = b = 255; a = s[i]; break;
@@ -91,11 +91,11 @@ public static class PixelDecoder
 					r = (byte)(s[i * 2] ^ 0x80); g = (byte)(s[i * 2 + 1] ^ 0x80); b = 255;
 					break;
 				case VtfFormat.RGBA16161616F:
-				{
-					r = HalfToByte( s[(i * 8)..] ); g = HalfToByte( s[(i * 8 + 2)..] ); b = HalfToByte( s[(i * 8 + 4)..] );
-					a = HalfToByte( s[(i * 8 + 6)..] );
-					break;
-				}
+					{
+						r = HalfToByte( s[(i * 8)..] ); g = HalfToByte( s[(i * 8 + 2)..] ); b = HalfToByte( s[(i * 8 + 4)..] );
+						a = HalfToByte( s[(i * 8 + 6)..] );
+						break;
+					}
 				case VtfFormat.RGBA16161616:
 					r = s[i * 8 + 1]; g = s[i * 8 + 3]; b = s[i * 8 + 5]; a = s[i * 8 + 7];
 					break;

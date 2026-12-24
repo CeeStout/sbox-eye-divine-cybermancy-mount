@@ -46,7 +46,11 @@ public sealed class EyeNpc : BaseCombatNpc
 
 	static Disposition? FromCode( int code ) => code switch
 	{
-		1 => Disposition.Hostile, 2 => Disposition.Fearful, 3 => Disposition.Friendly, 4 => Disposition.Neutral, _ => null
+		1 => Disposition.Hostile,
+		2 => Disposition.Fearful,
+		3 => Disposition.Friendly,
+		4 => Disposition.Neutral,
+		_ => null
 	};
 
 	internal void MapStance( string faction, int code )
@@ -57,7 +61,14 @@ public sealed class EyeNpc : BaseCombatNpc
 	/// <summary>The crew a map's "My Crew" (classave) value names; null for the class default.</summary>
 	internal static string CrewFromCode( int code ) => code switch
 	{
-		1 => Factions.Citizen, 2 => "eye_federal", 3 => Factions.Ally, 4 => "eye_jian", 5 => "eye_culter", 6 => "eye_bandit", 7 => "eye_streum", _ => null
+		1 => Factions.Citizen,
+		2 => "eye_federal",
+		3 => Factions.Ally,
+		4 => "eye_jian",
+		5 => "eye_culter",
+		6 => "eye_bandit",
+		7 => "eye_streum",
+		_ => null
 	};
 
 	/// <summary>

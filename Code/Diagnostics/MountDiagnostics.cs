@@ -127,86 +127,86 @@ public static class MountDiagnostics
 		switch ( category )
 		{
 			case "textures":
-			{
-				var texture = Texture.Load( path, false );
-				if ( texture is null || texture.IsError ) return "texture didn't load";
-				if ( texture.Width <= 0 || texture.Height <= 0 ) return "texture has no size";
-				result.Add( "texels", (long)texture.Width * texture.Height );
-				return null;
-			}
+				{
+					var texture = Texture.Load( path, false );
+					if ( texture is null || texture.IsError ) return "texture didn't load";
+					if ( texture.Width <= 0 || texture.Height <= 0 ) return "texture has no size";
+					result.Add( "texels", (long)texture.Width * texture.Height );
+					return null;
+				}
 			case "materials":
-			{
-				var material = Material.Load( path );
-				if ( material is null ) return "material didn't load";
-				var shader = material.ShaderName ?? "";
-				if ( shader.Contains( "error", StringComparison.OrdinalIgnoreCase ) || shader == "invalid" ) return "material uses the error shader";
-				result.Add( $"shader {System.IO.Path.GetFileNameWithoutExtension( shader )}", 1 );
-				return null;
-			}
+				{
+					var material = Material.Load( path );
+					if ( material is null ) return "material didn't load";
+					var shader = material.ShaderName ?? "";
+					if ( shader.Contains( "error", StringComparison.OrdinalIgnoreCase ) || shader == "invalid" ) return "material uses the error shader";
+					result.Add( $"shader {System.IO.Path.GetFileNameWithoutExtension( shader )}", 1 );
+					return null;
+				}
 			case "models":
-			{
-				var model = Model.Load( path );
-				if ( model is null || model.IsError ) return "model didn't load";
-				if ( model.MeshCount == 0 && model.AnimationCount == 0 ) return "model has no meshes or animations";
-				result.Add( "meshes", model.MeshCount );
-				result.Add( "bones", model.BoneCount );
-				result.Add( "animations", model.AnimationCount );
-				result.Add( "attachments", model.Attachments.Count );
-				result.Add( "material groups", model.MaterialGroupCount );
-				if ( model.Physics is not null ) result.Add( "with physics", 1 );
-				if ( model.AnimationCount > 0 ) result.Add( "animated", 1 );
-				return null;
-			}
+				{
+					var model = Model.Load( path );
+					if ( model is null || model.IsError ) return "model didn't load";
+					if ( model.MeshCount == 0 && model.AnimationCount == 0 ) return "model has no meshes or animations";
+					result.Add( "meshes", model.MeshCount );
+					result.Add( "bones", model.BoneCount );
+					result.Add( "animations", model.AnimationCount );
+					result.Add( "attachments", model.Attachments.Count );
+					result.Add( "material groups", model.MaterialGroupCount );
+					if ( model.Physics is not null ) result.Add( "with physics", 1 );
+					if ( model.AnimationCount > 0 ) result.Add( "animated", 1 );
+					return null;
+				}
 			case "sounds":
-			{
-				var sound = SoundFile.Load( path );
-				if ( sound is null ) return "sound didn't load";
-				if ( !await sound.LoadAsync() || !sound.IsLoaded ) return "sound data didn't decode";
-				if ( sound.Duration <= 0 ) return "sound has no length";
-				result.Add( "milliseconds of audio", (long)(sound.Duration * 1000) );
-				return null;
-			}
+				{
+					var sound = SoundFile.Load( path );
+					if ( sound is null ) return "sound didn't load";
+					if ( !await sound.LoadAsync() || !sound.IsLoaded ) return "sound data didn't decode";
+					if ( sound.Duration <= 0 ) return "sound has no length";
+					result.Add( "milliseconds of audio", (long)(sound.Duration * 1000) );
+					return null;
+				}
 			case "sound events":
-			{
-				var sound = await ResourceLibrary.LoadAsync<SoundEvent>( path );
-				if ( sound is null ) return "sound event didn't load";
-				if ( sound.Sounds is null || sound.Sounds.Count == 0 ) return "sound event has no sounds";
-				result.Add( "waves", sound.Sounds.Count );
-				return null;
-			}
+				{
+					var sound = await ResourceLibrary.LoadAsync<SoundEvent>( path );
+					if ( sound is null ) return "sound event didn't load";
+					if ( sound.Sounds is null || sound.Sounds.Count == 0 ) return "sound event has no sounds";
+					result.Add( "waves", sound.Sounds.Count );
+					return null;
+				}
 			case "soundscapes":
-			{
-				var scape = await ResourceLibrary.LoadAsync<Soundscape>( path );
-				if ( scape is null ) return "soundscape didn't load";
-				result.Add( "looped sounds", scape.LoopedSounds.Count );
-				result.Add( "random sounds", scape.StingSounds.Count );
-				return null;
-			}
+				{
+					var scape = await ResourceLibrary.LoadAsync<Soundscape>( path );
+					if ( scape is null ) return "soundscape didn't load";
+					result.Add( "looped sounds", scape.LoopedSounds.Count );
+					result.Add( "random sounds", scape.StingSounds.Count );
+					return null;
+				}
 			case "entity prefabs":
-			{
-				var prefab = GameObject.GetPrefab( path );
-				if ( !prefab.IsValid() ) return "missing prefab";
-				if ( path.Contains( "/npcs/" ) )
 				{
-					var npc = prefab.GetComponentInChildren<Entities.EyeNpc>( true );
-					if ( npc?.Renderer?.Model is not { IsError: false } ) return "missing NPC renderer";
-					result.Add( "NPCs", 1 );
+					var prefab = GameObject.GetPrefab( path );
+					if ( !prefab.IsValid() ) return "missing prefab";
+					if ( path.Contains( "/npcs/" ) )
+					{
+						var npc = prefab.GetComponentInChildren<Entities.EyeNpc>( true );
+						if ( npc?.Renderer?.Model is not { IsError: false } ) return "missing NPC renderer";
+						result.Add( "NPCs", 1 );
+					}
+					else if ( path.Contains( "/weapons/" ) )
+					{
+						var weapon = prefab.GetComponentInChildren<Entities.EyeWeapon>( true );
+						if ( weapon?.WorldModelPrefab is null ) return "missing weapon world model";
+						result.Add( weapon.ViewModelPrefab is null ? "NPC-only weapons" : "player weapons", 1 );
+					}
+					else if ( prefab.GetComponentInChildren<ModelRenderer>( true ) is null ) return "missing part renderer";
+					return null;
 				}
-				else if ( path.Contains( "/weapons/" ) )
-				{
-					var weapon = prefab.GetComponentInChildren<Entities.EyeWeapon>( true );
-					if ( weapon?.WorldModelPrefab is null ) return "missing weapon world model";
-					result.Add( weapon.ViewModelPrefab is null ? "NPC-only weapons" : "player weapons", 1 );
-				}
-				else if ( prefab.GetComponentInChildren<ModelRenderer>( true ) is null ) return "missing part renderer";
-				return null;
-			}
 			case "maps":
-			{
-				var scene = await ResourceLibrary.LoadAsync<SceneFile>( path );
-				if ( scene is null ) return "map didn't build";
-				return null;
-			}
+				{
+					var scene = await ResourceLibrary.LoadAsync<SceneFile>( path );
+					if ( scene is null ) return "map didn't build";
+					return null;
+				}
 		}
 		return "unknown category";
 	}

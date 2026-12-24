@@ -62,8 +62,12 @@ public static class VvdFile
 			int o = vertexStart + id * 48;
 			var v = new StudioVertex
 			{
-				Weight0 = d.F32( o ), Weight1 = d.F32( o + 4 ), Weight2 = d.F32( o + 8 ),
-				Bone0 = d.U8( o + 12 ), Bone1 = d.U8( o + 13 ), Bone2 = d.U8( o + 14 ),
+				Weight0 = d.F32( o ),
+				Weight1 = d.F32( o + 4 ),
+				Weight2 = d.F32( o + 8 ),
+				Bone0 = d.U8( o + 12 ),
+				Bone1 = d.U8( o + 13 ),
+				Bone2 = d.U8( o + 14 ),
 				BoneCount = d.U8( o + 15 ),
 				Position = d.Vec3( o + 16 ),
 				Normal = d.Vec3( o + 28 ),

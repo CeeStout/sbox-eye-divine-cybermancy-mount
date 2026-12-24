@@ -188,7 +188,10 @@ public sealed partial class EyeMapEntity
 				logic.Track( this );
 				return true;
 			case "deactivate" when Kind == "phys_thruster": thrusting = false; return true;
-			case "startfire": case "extinguish": case "startspark": case "stopspark":
+			case "startfire":
+			case "extinguish":
+			case "startspark":
+			case "stopspark":
 				disabled = op is "extinguish" or "stopspark"; ChangedState(); return true;
 			case "start" or "stop" when Kind is "info_particle_system" or "env_steam" or "env_spark":
 				disabled = op == "stop"; ChangedState(); return true;
@@ -196,7 +199,9 @@ public sealed partial class EyeMapEntity
 			case "gotoinvis": SetVisible( false ); return true;
 			case "flytospecifictrackviapath" when Kind == "npc_interceptor":
 				destination = logic.Find( arg ).FirstOrDefault(); logic.Track( this ); return true;
-			case "beginsequence": case "movetoposition": case "cancelsequence":
+			case "beginsequence":
+			case "movetoposition":
+			case "cancelsequence":
 				if ( Kind != "scripted_sequence" ) return false;
 				int token = ++sequenceToken;
 				foreach ( var subject in logic.Find( Keys.Get( "m_iszEntity" ) ) )

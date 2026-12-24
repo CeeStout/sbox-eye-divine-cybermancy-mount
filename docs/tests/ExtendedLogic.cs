@@ -19,7 +19,7 @@ var b = Node( "trigger_noshoot" );
 var player = Game.ActiveScene.GetAllComponents<PlayerController>().First();
 var blocked = false;
 var command = Node( "point_servercommand" );
-logic.MapInput += (n, op, arg, who) => { if ( n == command ) blocked = true; };
+logic.MapInput += ( n, op, arg, who ) => { if ( n == command ) blocked = true; };
 world.Enabled = true;
 try
 {

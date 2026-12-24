@@ -3,7 +3,7 @@ var mount = (EyeMount.EyeGameMount)Sandbox.Mounting.Directory.Get( "eye" );
 var content = mount.GetType().GetProperty( "Content", System.Reflection.BindingFlags.NonPublic |
 	System.Reflection.BindingFlags.Instance ).GetValue( mount );
 if ( content is null ) return "Wait for the eye mount to finish indexing and retry.";
-var read = content.GetType().GetMethod( "Read", new[] { typeof(string) } );
+var read = content.GetType().GetMethod( "Read", new[] { typeof( string ) } );
 var files = mount.GetAll( Sandbox.Mounting.ResourceType.Scene ).Select( x => x.Path ).Order().ToArray();
 int passed = 0, entities = 0, portals = 0, brushes = 0, badModels = 0, badEdges = 0;
 var failures = new List<string>();

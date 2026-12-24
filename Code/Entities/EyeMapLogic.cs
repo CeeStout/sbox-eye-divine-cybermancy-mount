@@ -137,7 +137,7 @@ public sealed partial class EyeMapEntity : Component, Component.ITriggerListener
 	[Property] public Vector3 Size { get; set; }
 	[Property] public string SpawnPath { get; set; }
 	internal BspEntity Keys { get; } = new();
-	readonly Dictionary<int,int> counts = [];
+	readonly Dictionary<int, int> counts = [];
 	readonly HashSet<GameObject> touching = [];
 	EyeMapLogic logic;
 	Vector3 origin, travel, axis;
@@ -157,7 +157,7 @@ public sealed partial class EyeMapEntity : Component, Component.ITriggerListener
 	internal void Init( EyeMapLogic owner )
 	{
 		logic = owner;
-		for ( int i = 0; i + 1 < Data.Count; i += 2 ) Keys.Pairs.Add( (Data[i], Data[i+1]) );
+		for ( int i = 0; i + 1 < Data.Count; i += 2 ) Keys.Pairs.Add( (Data[i], Data[i + 1]) );
 		flags = Keys.GetInt( "spawnflags" );
 		disabled = Keys.GetInt( "StartDisabled" ) != 0 || Kind == "ambient_generic" && (flags & 16) != 0;
 		if ( Kind is "env_sprite" or "env_glow" or "point_spotlight" && (flags & 1) == 0 ) disabled = true;
@@ -276,7 +276,8 @@ public sealed partial class EyeMapEntity : Component, Component.ITriggerListener
 				return;
 			case "lighton": case "showsprite": case "turnon": op = "enable"; goto case "enable";
 			case "lightoff": case "hidesprite": case "turnoff": op = "disable"; goto case "disable";
-			case "enable": case "disable":
+			case "enable":
+			case "disable":
 				disabled = op == "disable";
 				ChangedState();
 				SetVisible( !disabled );
@@ -290,7 +291,8 @@ public sealed partial class EyeMapEntity : Component, Component.ITriggerListener
 				var model = actor.IsValid() ? actor.GetComponentInChildren<ModelRenderer>() : GetComponent<ModelRenderer>();
 				if ( model.IsValid() ) model.MaterialGroup = "skin" + (int)Number( arg );
 				return;
-			case "forcespawn": case "spawnentity":
+			case "forcespawn":
+			case "spawnentity":
 				if ( Kind == "point_template" ) SpawnGroup( WorldTransform );
 				if ( Kind == "env_entity_maker" )
 				{

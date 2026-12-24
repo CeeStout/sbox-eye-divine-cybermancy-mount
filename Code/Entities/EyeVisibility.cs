@@ -34,7 +34,7 @@ public sealed class EyeVisibility : Component
 		for ( int i = 0; n >= 0 && i < 256; i++ )
 		{
 			if ( n >= Normals.Count || n >= Distances.Count || n >= Children.Count / 2 ) return 0;
-			n = Children[2*n + (Vector3.Dot( point, Normals[n] ) >= Distances[n] ? 0 : 1)];
+			n = Children[2 * n + (Vector3.Dot( point, Normals[n] ) >= Distances[n] ? 0 : 1)];
 		}
 		return n < 0 ? ~n : 0;
 	}
@@ -83,7 +83,7 @@ public sealed class EyeVisibility : Component
 			{
 				changed = false;
 				for ( int i = 0; i + 2 < Edges.Count; i += 3 )
-					if ( visible.Contains( Edges[i] ) && !blocked.Contains( Edges[i+2] ) ) changed |= visible.Add( Edges[i+1] );
+					if ( visible.Contains( Edges[i] ) && !blocked.Contains( Edges[i + 2] ) ) changed |= visible.Add( Edges[i + 1] );
 			} while ( changed );
 		}
 		var active = polygons.Where( p => occluders.TryGetValue( p.Occluder, out var node ) && node.IsValid() && node.IsActiveOnMap ).ToArray();

@@ -11,7 +11,7 @@ namespace EyeMount.Loaders;
 
 internal sealed partial class MapLoader
 {
-	Dictionary<string,string> tokens;
+	Dictionary<string, string> tokens;
 
 	string Localize( string key )
 	{
@@ -67,7 +67,7 @@ internal sealed partial class MapLoader
 					if ( string.IsNullOrWhiteSpace( wave ) ) continue;
 					var sound = Host.SoundScripts?.Sounds.TryGetValue( wave.Trim(), out var entry ) == true
 						? SoundEventLoader.Build( Host, entry.Waves, entry.Volume, entry.Pitch, 0 )
-						: SoundEventLoader.Build( Host, [SoundScriptParser.WavePath( wave )], (1,1), (100,100), 0 );
+						: SoundEventLoader.Build( Host, [SoundScriptParser.WavePath( wave )], (1, 1), (100, 100), 0 );
 					if ( sound is not null ) node.Voices[number] = Embed( sound );
 				}
 		}

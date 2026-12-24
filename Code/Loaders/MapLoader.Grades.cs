@@ -29,14 +29,14 @@ internal sealed partial class MapLoader
 	{
 		var output = new byte[256 * 16 * 4];
 		for ( int b = 0; b < 16; b++ )
-		for ( int g = 0; g < 16; g++ )
-		for ( int r = 0; r < 16; r++ )
-		{
-			int i = (g * 256 + b * 16 + r) * 4;
-			int j = ((b * 31 + 7) / 15 * 1024 + (g * 31 + 7) / 15 * 32 + (r * 31 + 7) / 15) * 3;
-			Array.Copy( raw, j, output, i, 3 );
-			output[i + 3] = 255;
-		}
+			for ( int g = 0; g < 16; g++ )
+				for ( int r = 0; r < 16; r++ )
+				{
+					int i = (g * 256 + b * 16 + r) * 4;
+					int j = ((b * 31 + 7) / 15 * 1024 + (g * 31 + 7) / 15 * 32 + (r * 31 + 7) / 15) * 3;
+					Array.Copy( raw, j, output, i, 3 );
+					output[i + 3] = 255;
+				}
 		return output;
 	}
 }

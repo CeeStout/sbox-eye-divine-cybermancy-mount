@@ -6,12 +6,12 @@ namespace EyeMount.Entities;
 public sealed partial class EyeMapLogic
 {
 	// Integration points for host-specific systems. A listener can respond using FireOutput.
-	public event Action<EyeMapEntity,string,string,GameObject> MapInput;
+	public event Action<EyeMapEntity, string, string, GameObject> MapInput;
 	internal void Notify( EyeMapEntity node, string input, string arg, GameObject who ) =>
 		MapInput?.Invoke( node, input, arg, who );
 
 	internal readonly List<EyeMapEntity> objectives = [];
-	internal readonly Dictionary<int,string> missions = [];
+	internal readonly Dictionary<int, string> missions = [];
 	internal int coop;
 	internal readonly HashSet<GameObject> artefacts = [];
 	internal readonly List<EyeMapEntity> counters = [];
@@ -19,7 +19,7 @@ public sealed partial class EyeMapLogic
 	internal readonly List<EyeMapEntity> relations = [];
 	/// <summary>info_spawn_streum points, where makers with "Player Area" set spawn their NPCs.</summary>
 	internal readonly List<EyeMapEntity> areaSpawns = [];
-	readonly Dictionary<int,(string Text, float Until, Vector2 At, Color Color)> captions = [];
+	readonly Dictionary<int, (string Text, float Until, Vector2 At, Color Color)> captions = [];
 	float fadeBegin, fadeDuration, fadeHold;
 	bool fadeOut;
 	Color fadeColor;
@@ -60,7 +60,7 @@ public sealed partial class EyeMapLogic
 		if ( fadeDuration > 0 && elapsed < fadeDuration + fadeHold )
 		{
 			float t = Math.Clamp( (elapsed - (fadeOut ? 0 : fadeHold)) / fadeDuration, 0, 1 );
-			hud.Fill = fadeColor.WithAlpha( fadeColor.a * (fadeOut ? t : 1-t) );
+			hud.Fill = fadeColor.WithAlpha( fadeColor.a * (fadeOut ? t : 1 - t) );
 			hud.Rect( new Rect( 0, 0, Screen.Width, Screen.Height ) );
 		}
 		foreach ( var item in captions.Values )
@@ -242,7 +242,9 @@ public sealed partial class EyeMapEntity
 			case "teleport" when Kind == "point_teleport":
 				foreach ( var target in logic.Find( Keys.Get( "target" ) ) ) target.Subject.WorldTransform = WorldTransform;
 				return true;
-			case "missiondone": case "missionstart": case "missionstop":
+			case "missiondone":
+			case "missionstart":
+			case "missionstop":
 				logic.missions[id] = op[7..]; return true;
 			case "checkmission":
 				foreach ( var (index, state) in logic.missions ) Emit( $"OutMission{state}{index}", who );
@@ -254,7 +256,8 @@ public sealed partial class EyeMapEntity
 				logic.coop = options[Game.Random.Int( 0, options.Length - 1 )];
 				Emit( $"OutLaunchMission{logic.coop}", who ); return true;
 			case "checkcoopmission": if ( logic.coop > 0 ) Emit( $"OutCoopMission{logic.coop}", who ); return true;
-			case "coopmissioncompleted": case "coopmissionfailed":
+			case "coopmissioncompleted":
+			case "coopmissionfailed":
 				Emit( op == "coopmissioncompleted" ? "OutCoopMissionEnded" : "OutCoopMissionFailed", who );
 				logic.coop = 0; return true;
 			case "activate" when Kind == "info_spawn_streum":
@@ -294,7 +297,12 @@ public sealed partial class EyeMapEntity
 	/// <summary>The crew an EYE_relationship's "or Class Target" names.</summary>
 	static string CrewFromClass( int code ) => code switch
 	{
-		20 => "eye_streum", 21 => "eye_federal", 22 => "eye_bandit", 23 => "eye_jian", 24 => "eye_culter", _ => null
+		20 => "eye_streum",
+		21 => "eye_federal",
+		22 => "eye_bandit",
+		23 => "eye_jian",
+		24 => "eye_culter",
+		_ => null
 	};
 
 	/// <summary>Whether this relationship entity's subjects include the NPC: by entity name, class name or (EYE_relationship) crew.</summary>
@@ -321,7 +329,7 @@ public sealed partial class EyeMapEntity
 		if ( target is "player" or "!player" ) npc.MapStance( Factions.Player, Keys.GetInt( "disposition" ) );
 		foreach ( var other in Scene.GetAllComponents<EyeNpc>() )
 			if ( other != npc && (string.Equals( target, other.ClassName, StringComparison.OrdinalIgnoreCase )
-				|| logic.Find( target ).Any( n => n.Subject == other.GameObject ) ) )
+				|| logic.Find( target ).Any( n => n.Subject == other.GameObject )) )
 				npc.MapStance( other.Faction, Keys.GetInt( "disposition" ) );
 	}
 
