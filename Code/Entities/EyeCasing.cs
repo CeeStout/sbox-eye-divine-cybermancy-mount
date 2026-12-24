@@ -40,6 +40,7 @@ public sealed class EyeCasing : Component, Component.ICollisionListener
 		var collider = go.AddComponent<BoxCollider>();
 		collider.Center = bounds.Center;
 		collider.Scale = Vector3.Max( bounds.Size, 0.5f );
+		collider.ColliderFlags = ColliderFlags.IgnoreTraces; // bullets and sight lines pass
 		var body = go.AddComponent<Rigidbody>();
 		body.Velocity = carried + (port.Rotation.Forward + Vector3.Random * 0.15f) * Random.Shared.Float( SpeedMin, SpeedMax );
 		body.AngularVelocity = Vector3.Random * Spin;
