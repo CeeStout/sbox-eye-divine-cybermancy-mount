@@ -138,14 +138,14 @@ public sealed class EyeNpc : BaseCombatNpc
 		bool hasTarget = target.IsValid();
 		if ( hasTarget && !hadTarget && sinceAlert > 4f )
 		{
-			Say( AlertSound );
+			Say( Voice.Alert );
 			sinceAlert = 0;
 		}
 		hadTarget = hasTarget;
 
 		if ( !hasTarget && untilIdleSound )
 		{
-			Say( IdleSound );
+			Say( Voice.Idle );
 			untilIdleSound = Random.Shared.Float( 8f, 20f );
 		}
 	}
@@ -163,7 +163,7 @@ public sealed class EyeNpc : BaseCombatNpc
 		}
 		if ( Health > 0 && sincePain > 0.8f )
 		{
-			Say( PainSound );
+			Say( Voice.Pain );
 			sincePain = 0;
 		}
 		GetComponent<EyeNpcAnimator>()?.Flinch( damage.DamageInfo?.Tags );
@@ -173,13 +173,31 @@ public sealed class EyeNpc : BaseCombatNpc
 	{
 		foreach ( var world in Scene.GetAllComponents<EyeMapLogic>() ) world.CountDeath( this );
 		if ( MapSource.IsValid() ) MapSource.Emit( "OnDeath", GameObject );
-		Say( DeathSound );
+		Say( Voice.Death );
 		base.OnDeath( death );
 	}
 
-	void Say( SoundEvent sound )
+	enum Voice { Pain, Death, Alert, Idle }
+
+	SoundEvent VoiceSound( Voice voice ) => voice switch
 	{
-		if ( sound is null ) return;
+		Voice.Pain => PainSound,
+		Voice.Death => DeathSound,
+		Voice.Alert => AlertSound,
+		_ => IdleSound
+	};
+
+	/// <summary>The NPC's owner decides when it speaks; every client hears it.</summary>
+	void Say( Voice voice )
+	{
+		if ( !IsProxy && VoiceSound( voice ) is not null ) Speak( (int)voice );
+	}
+
+	// The voice goes over the network as its number.
+	[Rpc.Broadcast]
+	void Speak( int voice )
+	{
+		if ( Application.IsDedicatedServer || VoiceSound( (Voice)voice ) is not { } sound ) return;
 		var position = Renderer.IsValid() ? Renderer.WorldPosition + Vector3.Up * EyeHeight : WorldPosition;
 		Sound.Play( sound, position );
 	}

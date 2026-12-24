@@ -5,8 +5,9 @@ namespace EyeMount.Entities;
 /// <summary>
 /// A spawned interceptor, E.Y.E.'s gunship: it climbs above the ground where it was placed, hunts the nearest
 /// player in range, circling them and strafing them with its nose gun in bursts whenever it can see them, and
-/// otherwise patrols round where it was placed. Shot down, it falls as a burning wreck. Map interceptors keep flying their path_track routes
-/// (<see cref="EyeMapEntity"/>); this is the one for the spawn menu, which has no route to fly.
+/// otherwise patrols round where it was placed. Shot down, it falls as a burning wreck. Map interceptors keep
+/// flying their path_track routes (<see cref="EyeMapEntity"/>); this is the one for the spawn menu, which has no
+/// route to fly.
 /// Health, speed, range and gun damage are mount defaults: the game's maps set none of them.
 /// </summary>
 [Hide]
@@ -62,9 +63,13 @@ public sealed class EyeInterceptor : Component, Component.IDamageable
 
 	/// <summary>The nearest living player in range, seen or not: it flies round to get a shot.</summary>
 	GameObject FindTarget() => Scene.GetAllComponents<PlayerController>()
-		.Where( p => p.WorldPosition.Distance( WorldPosition ) < Range && p.GetComponentInParent<IDamageable>() is not { Health: <= 0 } )
+		.Where( p => p.WorldPosition.Distance( WorldPosition ) < Range && Alive( p.GameObject ) )
 		.OrderBy( p => p.WorldPosition.Distance( WorldPosition ) )
 		.Select( p => p.GameObject ).FirstOrDefault();
+
+	/// <summary>False once the health of the player's damageable with a maximum (the one that has health) runs out.</summary>
+	static bool Alive( GameObject player ) =>
+		player.Root.GetComponentsInChildren<IDamageable>().FirstOrDefault( d => d.MaxHealth > 0 ) is not { Health: <= 0 };
 
 	bool CanSee( Vector3 from, Vector3 to, GameObject who )
 	{
