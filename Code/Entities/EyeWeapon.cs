@@ -363,7 +363,7 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	// ---- Fire loops -----------------------------------------------------------------------------------------
 	// Played on every peer from the shot effects; the loop stops, and its tail plays, once shots stop coming.
 
-	SoundHandle loop;
+	SoundHandle loop, tailing;
 	SoundEvent loopTail;
 	TimeSince sinceLoopShot;
 
@@ -381,6 +381,9 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 			if ( !(AltMode ? AltLoopPerShot : LoopPerShot) ) return;
 			loop.Stop( 0.01f );
 		}
+		// Same channel: a new burst cuts off what's left of the last one's tail.
+		tailing?.Stop( 0.01f );
+		tailing = null;
 		loop = GameObject.PlaySound( sound );
 		loopTail = AltMode ? AltLoopTailSound : LoopTailSound;
 	}
@@ -390,14 +393,16 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 		if ( loop is null ) return;
 		loop.Stop( 0.05f );
 		loop = null;
-		if ( tail && loopTail is not null ) GameObject.PlaySound( loopTail );
+		if ( tail && loopTail is not null ) tailing = GameObject.PlaySound( loopTail );
 	}
 
 	void UpdateLoop()
 	{
 		if ( loop is null ) return;
-		// A shot is due every PrimaryDelay; allow a frame or two of slack before calling the burst over.
-		if ( sinceLoopShot > PrimaryDelay + 0.08f || !IsHeld ) StopLoop( tail: true );
+		// A shot is due every PrimaryDelay; allow some slack before calling the burst over. A sound of one shot has
+		// ended by then, so its tail follows on the first frame without another shot (others' shots arrive less evenly).
+		float slack = !(AltMode ? AltLoopPerShot : LoopPerShot) ? 0.08f : MathF.Max( Time.Delta * 1.5f, IsProxy ? 0.03f : 0 );
+		if ( sinceLoopShot > PrimaryDelay + slack || !IsHeld ) StopLoop( tail: true );
 	}
 
 	public override Vector2 CurrentSpread => base.CurrentSpread * (AimLevel > 0 ? AimSpreadScale : 1f);

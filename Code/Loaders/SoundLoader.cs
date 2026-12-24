@@ -32,7 +32,11 @@ internal sealed class SoundLoader : ResourceLoader<EyeGameMount>
 				else
 				{
 					var options = new SoundFile.PcmOptions { Channels = wav.Channels, Rate = (uint)wav.SampleRate, Bits = 16 };
-					if ( wav.LoopStart >= 0 )
+					// A gun's loop no longer than one shot (the Caw Hammer's 0.2 s) is that shot's blast. The game restarts
+					// it with every shot and ends it on the same channel before it can repeat; a sound here stops tens
+					// of milliseconds late, which is heard as another blast. Played once, it ends by itself.
+					bool oneShot = file.StartsWith( "sound/weapons/", StringComparison.OrdinalIgnoreCase ) && wav.SampleFrames < wav.SampleRate / 4;
+					if ( wav.LoopStart >= 0 && !oneShot )
 					{
 						options.Loop = true;
 						options.LoopStart = wav.LoopStart;
