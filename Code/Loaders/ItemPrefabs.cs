@@ -75,6 +75,7 @@ internal sealed class AmmoPickupLoader( AmmoDefinition ammo ) : EntityPrefabLoad
 			pickup.DisplayName = ammo.Title;
 			pickup.AmmoType = type;
 			pickup.Amount = ammo.BoxAmount;
+			pickup.Sound = Sound( "BaseCombatCharacter.AmmoPickup" );
 			root.NetworkMode = NetworkMode.Object;
 		}
 		return builder.Create();
