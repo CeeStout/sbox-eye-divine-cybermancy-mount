@@ -371,9 +371,16 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 				BlendIndices = new Color32( v.Bone0, v.BoneCount > 1 ? v.Bone1 : (byte)0, v.BoneCount > 2 ? v.Bone2 : (byte)0, 0 ),
 				BlendWeights = weights,
 			};
-			min = Vector3.Min( min, v.Position );
-			max = Vector3.Max( max, v.Position );
 		}
+		// Bounds of the vertices the triangles use: a mesh's vertex range can hold vertices no triangle draws
+		// (scrab.mdl has some 20 units below its body), which pushed the spawn menu icon off-centre.
+		foreach ( var index in indices )
+		{
+			if ( (uint)index >= (uint)count ) continue;
+			min = Vector3.Min( min, verts[index].Position );
+			max = Vector3.Max( max, verts[index].Position );
+		}
+		if ( min.x > max.x ) return null;
 		bounds = new BBox( min, max );
 
 		// Source winds front faces clockwise; s&box expects the opposite.
