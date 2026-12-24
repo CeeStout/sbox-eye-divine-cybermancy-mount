@@ -34,21 +34,14 @@ internal sealed class LightmapAtlas
 
 	/// <summary>Allocate every lit face, tallest first so shelves pack tightly. Returns null for unlit faces.</summary>
 	/// <param name="exposure">How the light is exposed: <see cref="AutoExposure"/>'s limits, or null for none.</param>
-	public LightmapRect?[] Build( BspFile bsp, Func<int, bool> wantsFace, (float Min, float Max)? exposure = null )
+	/// <param name="exposureFaces">The faces the exposure is measured over, when not the ones allocated (a map's
+	/// 3D skybox is exposed as the whole map is, so it matches the world around it).</param>
+	public LightmapRect?[] Build( BspFile bsp, Func<int, bool> wantsFace, (float Min, float Max)? exposure = null, Func<int, bool> exposureFaces = null )
 	{
 		var rects = new LightmapRect?[bsp.Faces.Length];
-		var order = new List<int>();
-		for ( int i = 0; i < bsp.Faces.Length; i++ )
-		{
-			var f = bsp.Faces[i];
-			if ( f.LightOffset < 0 || f.StyleCount == 0 || !wantsFace( i ) ) continue;
-			int w = f.LightmapWidth + 1, h = f.LightmapHeight + 1;
-			if ( w <= 0 || h <= 0 || w > PageSize || h > PageSize ) continue;
-			if ( f.LightOffset + w * h * 4 > bsp.Lighting.Length ) continue;
-			order.Add( i );
-		}
+		var order = Lit( bsp, wantsFace );
 		order.Sort( ( a, b ) => (bsp.Faces[b].LightmapHeight).CompareTo( bsp.Faces[a].LightmapHeight ) );
-		Exposure = exposure is { } limits ? AutoExposure( bsp, order, limits.Min, limits.Max ) : 1;
+		Exposure = exposure is { } limits ? AutoExposure( bsp, exposureFaces is null ? order : Lit( bsp, exposureFaces ), limits.Min, limits.Max ) : 1;
 
 		foreach ( int i in order )
 		{
@@ -102,6 +95,21 @@ internal sealed class LightmapAtlas
 	/// once, from the lightmaps: the median luminance of every lit texel is brought to <see cref="TargetLuminance"/>,
 	/// within those limits. It does not adapt to where the camera is, as Source's does.
 	/// </summary>
+	static List<int> Lit( BspFile bsp, Func<int, bool> wantsFace )
+	{
+		var faces = new List<int>();
+		for ( int i = 0; i < bsp.Faces.Length; i++ )
+		{
+			var f = bsp.Faces[i];
+			if ( f.LightOffset < 0 || f.StyleCount == 0 || !wantsFace( i ) ) continue;
+			int w = f.LightmapWidth + 1, h = f.LightmapHeight + 1;
+			if ( w <= 0 || h <= 0 || w > PageSize || h > PageSize ) continue;
+			if ( f.LightOffset + w * h * 4 > bsp.Lighting.Length ) continue;
+			faces.Add( i );
+		}
+		return faces;
+	}
+
 	public static float AutoExposure( BspFile bsp, List<int> faces, float min, float max )
 	{
 		var lum = new List<float>();

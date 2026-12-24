@@ -96,6 +96,27 @@ public sealed class EyeNpc : BaseCombatNpc
 		foreach ( var (faction, code) in MapStances ) MapStance( faction, code );
 	}
 
+	/// <summary>
+	/// Source drops walking NPCs to the floor as they spawn, so maps place them a little above it; the engine's
+	/// NPC would stand where it was put, in the air. It snaps onto what's within a short drop below (from just
+	/// above its origin, which also lifts one set slightly into the floor). A flier placed higher keeps its height.
+	/// </summary>
+	const float MaxSpawnDrop = 48;
+
+	protected override void OnStart()
+	{
+		if ( !IsProxy )
+		{
+			var from = WorldPosition + Vector3.Up * 24;
+			var tr = Scene.Trace.Ray( from, from + Vector3.Down * (24 + MaxSpawnDrop) )
+				.IgnoreGameObjectHierarchy( GameObject )
+				.WithoutTags( "npc", "player", "trigger", "ragdoll" )
+				.Run();
+			if ( tr.Hit && !tr.StartedSolid ) WorldPosition = tr.EndPosition;
+		}
+		base.OnStart();
+	}
+
 	protected override void Think()
 	{
 		base.Think();

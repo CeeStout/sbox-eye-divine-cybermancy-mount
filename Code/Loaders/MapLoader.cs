@@ -28,13 +28,24 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 	/// <summary>False for the map without its story: no NPCs, dialogue, cutscenes, missions or start-up scripts.</summary>
 	readonly bool scripted;
 
-	public MapLoader( string file, bool scripted = true )
+	/// <summary>
+	/// True for the scene of the map's 3D skybox alone (maps/x_skybox.bsp.scene): the area around its sky_camera,
+	/// at its own small scale. The map shows it through a <see cref="Skybox3D"/>, as Source draws it behind the
+	/// world, with the sky_camera's own fog rather than the world's.
+	/// </summary>
+	readonly bool skyboxOnly;
+
+	public MapLoader( string file, bool scripted = true, bool skyboxOnly = false )
 	{
 		this.file = file;
 		this.scripted = scripted;
+		this.skyboxOnly = skyboxOnly;
 	}
 
-	public override string Title => scripted ? MapName : $"{MapName} (scriptless)";
+	/// <summary>The path the map's 3D skybox scene is registered at.</summary>
+	internal static string SkyboxScenePath( string bspPath ) => bspPath[..^4] + "_skybox.bsp";
+
+	public override string Title => skyboxOnly ? $"{MapName} (3D skybox)" : scripted ? MapName : $"{MapName} (scriptless)";
 
 	string MapName => System.IO.Path.GetFileNameWithoutExtension( file );
 
@@ -78,7 +89,7 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 	/// named outside mount:// on purpose: the engine resolves a mount:// name by asking the mount's file table
 	/// first, which doesn't have them, and warns once per resource when the scene is deserialized.
 	/// </summary>
-	string RuntimePath => $"eye_runtime/{System.IO.Path.ChangeExtension( file, null )}{(scripted ? "" : "_scriptless")}";
+	string RuntimePath => $"eye_runtime/{System.IO.Path.ChangeExtension( file, null )}{(skyboxOnly ? "_skybox" : scripted ? "" : "_scriptless")}";
 
 	/// <summary>
 	/// What the scriptless version leaves out: characters and what spawns them, dialogue, choreography, captions,
@@ -110,8 +121,16 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 			stats.Phase( "parse", timer );
 
 			var sky = SkyboxArea( entities );
+			skyInfo = sky;
 			BuildLightmaps( entities );
 			stats.Phase( "lightmaps", timer );
+			if ( skyboxOnly )
+			{
+				BuildSkyboxScene( entities, sky );
+				stats.Phase( "skybox", timer );
+				Log.Info( $"[eye] 3D skybox {file}: {stats.SkyboxFaces} faces, {stats.StaticProps + stats.Props} props in {timer.Elapsed.TotalMilliseconds:0} ms" );
+				return;
+			}
 			// After the lightmaps: their exposure comes from what logic_auto sets as the map starts.
 			if ( !scripted ) entities = entities.Where( e => !IsStoryEntity( e.ClassName ) ).ToList();
 
@@ -136,6 +155,7 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 			BuildEntities( world, entities, sky );
 			tokens = null;
 			BuildSky( world, entities );
+			AddSkybox3D( world, entities, sky );
 			stats.Phase( "entities", timer );
 			BuildAmbient( world );
 			logic.InitialLights = world.GetComponentsInChildren<Light>( true )
@@ -183,19 +203,32 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 		public Vector3 Origin;
 		public float Scale = 16;
 		public readonly HashSet<int> Faces = [];
+		public BspEntity Camera;
+		/// <summary>Where sky_camera content goes. The skybox scene keeps it where it is, at its own scale.</summary>
 		public Vector3 ToWorld( Vector3 p ) => (p - Origin) * Scale;
 	}
+
+	SkyboxInfo skyInfo;
+
+	/// <summary>
+	/// Whether something in (or out of) the 3D skybox area belongs to another scene: the map leaves its 3D skybox
+	/// to the skybox scene, and the skybox scene has nothing else.
+	/// </summary>
+	bool Elsewhere( bool inSky ) => skyboxOnly ? !inSky : inSky && skyInfo is { Area: >= 0 };
 
 	SkyboxInfo SkyboxArea( List<BspEntity> entities )
 	{
 		var info = new SkyboxInfo();
 		var camera = entities.FirstOrDefault( e => e.ClassName == "sky_camera" );
 		if ( camera is null || bsp.Models.Length == 0 ) return info;
+		info.Camera = camera;
 		info.Origin = camera.Origin;
 		info.Scale = Math.Max( 1, camera.GetFloat( "scale", 16 ) );
 		int leaf = bsp.FindLeaf( info.Origin, bsp.Models[0].HeadNode );
 		if ( leaf < 0 ) return info;
 		info.Area = bsp.Leafs[leaf].Area;
+		// The skybox scene is the area as built, untransformed; the map's Skybox3D scales and moves it.
+		if ( skyboxOnly ) { info.Origin = Vector3.Zero; info.Scale = 1; }
 
 		foreach ( var l in bsp.Leafs )
 		{
@@ -225,8 +258,11 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 	void BuildLightmaps( List<BspEntity> entities )
 	{
 		atlas = new LightmapAtlas();
-		lightmapRects = atlas.Build( bsp, f => WorldGeometry.IsDrawn( bsp, f ) && (bsp.TexInfo[bsp.Faces[f].TexInfo].Flags & BspFile.SurfNoLight) == 0,
-			bsp.HdrLighting ? ExposureLimits( entities ) : null );
+		bool Lit( int f ) => WorldGeometry.IsDrawn( bsp, f ) && (bsp.TexInfo[bsp.Faces[f].TexInfo].Flags & BspFile.SurfNoLight) == 0;
+		// The skybox scene packs only its own faces, exposed as the whole map is so it matches the world.
+		lightmapRects = skyboxOnly
+			? atlas.Build( bsp, f => Lit( f ) && skyInfo.Faces.Contains( f ), bsp.HdrLighting ? ExposureLimits( entities ) : null, Lit )
+			: atlas.Build( bsp, Lit, bsp.HdrLighting ? ExposureLimits( entities ) : null );
 		stats.Exposure = atlas.Exposure;
 		atlas.Upload( $"{RuntimePath}/{MapName}" );
 		foreach ( var t in atlas.Textures ) keepAlive.Add( t );
@@ -264,8 +300,9 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 		var model = bsp.Models[0];
 		var rects = lightmapRects;
 		var geometry = new WorldGeometry( bsp, rects );
-		var faces = Enumerable.Range( model.FirstFace, model.FaceCount ).Where( f => !sky.Faces.Contains( f ) );
+		var faces = Enumerable.Range( model.FirstFace, model.FaceCount ).Where( f => sky.Faces.Contains( f ) == skyboxOnly );
 		geometry.AddFaces( faces );
+		if ( skyboxOnly ) stats.SkyboxFaces = geometry.FaceCount + geometry.DisplacementCount;
 		stats.Faces += geometry.FaceCount;
 		stats.Displacements += geometry.DisplacementCount;
 		stats.Triangles += geometry.TriangleCount;
@@ -293,22 +330,6 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 			waterRenderer.Model = waterModel;
 			waterRenderer.Tint = Color.White.WithAlpha( MaterialFactory.WaterOpacity );
 			waterRenderers.Add( waterRenderer );
-		}
-
-		if ( sky.Area >= 0 && sky.Faces.Count > 0 )
-		{
-			var skyGeometry = new WorldGeometry( bsp, rects );
-			skyGeometry.AddFaces( sky.Faces.OrderBy( x => x ), sky.ToWorld, chunked: false );
-			var skyModel = BuildRenderModel( $"{RuntimePath}/skybox.vmdl", skyGeometry.Chunks.Values.SelectMany( b => b.Values ) );
-			if ( skyModel is not null )
-			{
-				var skyObject = new GameObject( world, true, "3d skybox" );
-				skyObject.Tags.Add( "skybox" );
-				var renderer = skyObject.Components.Create<ModelRenderer>();
-				renderer.Model = skyModel;
-				renderer.RenderType = ModelRenderer.ShadowRenderType.Off;
-				stats.SkyboxFaces = skyGeometry.FaceCount + skyGeometry.DisplacementCount;
-			}
 		}
 	}
 

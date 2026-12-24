@@ -116,16 +116,11 @@ internal sealed partial class MapLoader
 		var parent = new GameObject( world, true, "static props" );
 		foreach ( var prop in bsp.StaticProps )
 		{
+			// Props in the 3D skybox belong to the skybox scene.
+			bool inSky = InSkybox( prop.Origin, sky );
+			if ( Elsewhere( inSky ) ) continue;
 			var model = LoadModel( prop.Model );
 			if ( model is null ) continue;
-
-			// Props in the 3D skybox are scaled up and moved with it.
-			bool inSky = false;
-			if ( sky.Area >= 0 )
-			{
-				int leaf = bsp.FindLeaf( prop.Origin, bsp.Models[0].HeadNode );
-				inSky = leaf >= 0 && bsp.Leafs[leaf].Area == sky.Area;
-			}
 
 			var go = new GameObject( parent, true, System.IO.Path.GetFileNameWithoutExtension( prop.Model ) );
 			go.WorldPosition = inSky ? sky.ToWorld( prop.Origin ) : prop.Origin;
@@ -166,7 +161,9 @@ internal sealed partial class MapLoader
 						AddSpot( parent, entity );
 						break;
 					case "env_fog_controller":
-						AddFog( world, entity );
+						// A map's fog is its master controller's, or its first one's.
+						if ( entity == entities.Where( e => e.ClassName == "env_fog_controller" ).OrderByDescending( e => e.GetInt( "spawnflags" ) & 1 ).First() )
+							AddFog( world, entity );
 						break;
 					case "prop_dynamic" or "prop_dynamic_override" or "prop_physics" or "prop_physics_override" or "prop_physics_multiplayer"
 						or "prop_door_rotating" or "prop_ragdoll" or "prop_static" or "cycler" or "prop_detail":
@@ -240,33 +237,114 @@ internal sealed partial class MapLoader
 	void AddFog( GameObject world, BspEntity entity )
 	{
 		if ( entity.GetInt( "fogenable" ) == 0 ) return;
-		var color = entity.GetNumbers( "fogcolor" );
 		var go = new GameObject( world, true, "fog" );
-		var fog = go.Components.Create<Fog>();
-		fog.FogEnabled = true;
+		SourceFog( go.Components.Create<Fog>(), entity );
+		stats.Fog = true;
+	}
+
+	/// <summary>
+	/// Source's fog, from an env_fog_controller or a sky_camera (they share their keys): linear from fogstart to
+	/// fogend along the view direction, up to fogmaxdensity, in fogcolor. With fogblend the colour runs from
+	/// fogcolor looking along fogdir to fogcolor2 looking away, as the game's client blends them. Source doesn't
+	/// fog the 2D sky, and its fog has no sun glare.
+	/// </summary>
+	static void SourceFog( Fog fog, BspEntity entity )
+	{
+		// Source's fog colours are gamma-space bytes; s&box blends fog in linear colour.
+		static float Linear( float c ) => MathF.Pow( Math.Clamp( c / 255f, 0, 1 ), 2.2f );
+		static Color Rgb( float[] c ) => c.Length >= 3 ? new Color( Linear( c[0] ), Linear( c[1] ), Linear( c[2] ) ) : new Color( 0.2f, 0.2f, 0.2f );
+		fog.FogEnabled = entity.GetInt( "fogenable" ) != 0;
 		fog.DistanceEnabled = true;
 		fog.Mode = Sandbox.Rendering.FogMode.Distance;
+		fog.DistanceMetric = Sandbox.Rendering.FogDistanceMetric.ViewDepth;
 		fog.FalloffExponent = 1;
 		fog.HeightEnabled = false;
-		fog.Color = color.Length >= 3 ? new Color( color[0] / 255f, color[1] / 255f, color[2] / 255f ) : Color.Gray;
+		fog.ColorSource = FogColorSource.Constant;
+		fog.Color = Rgb( entity.GetNumbers( "fogcolor" ) );
+		if ( entity.GetInt( "fogblend" ) != 0 && entity.GetNumbers( "fogcolor2" ) is { Length: >= 3 } second )
+		{
+			fog.DirectionalColorEnabled = true;
+			fog.SecondaryColor = Rgb( second );
+			var dir = entity.GetVector( "fogdir", Vector3.Forward );
+			fog.ColorDirection = dir.LengthSquared > 1e-6f ? dir.Normal : Vector3.Forward;
+		}
 		float start = entity.GetFloat( "fogstart", 0 );
 		float end = Math.Max( start + 1, entity.GetFloat( "fogend", 4000 ) );
 		fog.DistanceRange = new Vector2( start, end );
 		fog.MaximumOpacity = Math.Clamp( entity.GetFloat( "fogmaxdensity", 1 ), 0, 1 );
-		stats.Fog = true;
+		fog.SkyAffect = 0;
+		fog.SunLightingEnabled = false;
+	}
+
+	/// <summary>
+	/// The map's view of its 3D skybox: the skybox scene, scaled up by the sky_camera's scale about its origin,
+	/// fogged by the sky_camera's fog. Source gives that fog in world units, as s&amp;box's skybox fog wants it.
+	/// </summary>
+	void AddSkybox3D( GameObject world, List<BspEntity> entities, SkyboxInfo sky )
+	{
+		if ( sky.Area < 0 || sky.Faces.Count == 0 || sky.Camera is null ) return;
+		var go = new GameObject( world, true, "3d skybox" );
+		go.WorldPosition = -sky.Origin * sky.Scale;
+		go.WorldScale = sky.Scale;
+		var fogObject = new GameObject( go, true, "3d skybox fog" );
+		var fog = fogObject.Components.Create<Fog>();
+		SourceFog( fog, sky.Camera );
+		// Disabled, so it fogs only the skybox, which reads it through Skybox3D.FogOverride.
+		fog.Enabled = false;
+		go.Components.Create<Skybox3D>().FogOverride = fog;
+		go.Components.Create<EyeMount.Entities.EyeSkybox>().SkyboxScenePath = $"mount://{Host.Ident}/{SkyboxScenePath( file )}.scene";
+	}
+
+	/// <summary>The skybox scene: the 3D skybox area's faces, props, sprites, overlays, decals and ropes, and its light.</summary>
+	void BuildSkyboxScene( List<BspEntity> entities, SkyboxInfo sky )
+	{
+		var world = new GameObject( true, "3d skybox" );
+		if ( sky.Area < 0 ) return;
+		BuildWorld( world, sky );
+		waterRenderers.Clear();
+		BuildStaticProps( world, sky );
+		var parent = new GameObject( world, true, "entities" );
+		foreach ( var entity in entities )
+		{
+			try
+			{
+				switch ( entity.ClassName )
+				{
+					case "prop_dynamic" or "prop_dynamic_override" or "prop_physics" or "prop_physics_override" or "prop_physics_multiplayer"
+						or "prop_static" or "cycler" or "prop_detail":
+						AddProp( parent, entity, sky );
+						break;
+					case "env_sprite" or "env_sprite_oriented" or "env_glow":
+						AddSprite( parent, entity, sky );
+						break;
+					case "env_lightglow":
+						AddLightGlow( parent, entity, sky );
+						break;
+					case "infodecal":
+						AddDecal( parent, entity, sky );
+						break;
+				}
+			}
+			catch ( Exception e )
+			{
+				Host.Report.Fail<object>( "map entity", $"{file}:{entity.ClassName}", e.Message, null );
+			}
+		}
+		AddLights( world );
+		// The 2D sky behind it: with a 3D skybox the engine draws the skybox scene's sky, not the map's.
+		BuildSky( world, entities );
+		BuildRopes( world, entities, sky );
+		BuildOverlays( world, sky );
+		BuildAmbient( world );
 	}
 
 	void AddProp( GameObject parent, BspEntity entity, SkyboxInfo sky )
 	{
+		bool inSky = InSkybox( entity.Origin, sky );
+		if ( Elsewhere( inSky ) ) return;
 		var model = LoadModel( entity.Get( "model" ) );
 		if ( model is null ) return;
 		var go = new GameObject( parent, true, string.IsNullOrEmpty( entity.Get( "targetname" ) ) ? entity.ClassName : entity.Get( "targetname" ) );
-		bool inSky = false;
-		if ( sky.Area >= 0 )
-		{
-			int leaf = bsp.FindLeaf( entity.Origin, bsp.Models[0].HeadNode );
-			inSky = leaf >= 0 && bsp.Leafs[leaf].Area == sky.Area;
-		}
 		go.WorldPosition = inSky ? sky.ToWorld( entity.Origin ) : entity.Origin;
 		go.WorldRotation = entity.Angles.ToRotation();
 		float scale = entity.GetFloat( "modelscale", 1 );
@@ -336,7 +414,7 @@ internal sealed partial class MapLoader
 		foreach ( var light in ordered )
 		{
 			float max = MathF.Max( light.Intensity.x, MathF.Max( light.Intensity.y, light.Intensity.z ) );
-			if ( max <= 0 ) continue;
+			if ( max <= 0 || skyInfo is not null && Elsewhere( InSkybox( light.Origin, skyInfo ) ) ) continue;
 			var color = new Color( light.Intensity.x / max, light.Intensity.y / max, light.Intensity.z / max );
 			float range = LightRange( light, max );
 			// Brightness at 100 units, which is how Hammer's light values are normalised.
@@ -376,7 +454,8 @@ internal sealed partial class MapLoader
 			go.WorldRotation = Rotation.LookAt( sun.Normal );
 			var directional = go.Components.Create<DirectionalLight>();
 			directional.LightColor = max > 0 ? new Color( sun.Intensity.x / max, sun.Intensity.y / max, sun.Intensity.z / max ) : Color.White;
-			directional.Shadows = true;
+			// The skybox is far away and small: its sun lights it but needn't cast shadows.
+			directional.Shadows = !skyboxOnly;
 			stats.Lights++;
 		}
 		var ambient = bsp.WorldLights.FirstOrDefault( l => l.Type == 5 );

@@ -228,6 +228,12 @@ Map selector pictures: `MapLoader.GetThumbnail` returns the game's `materials/vg
 Facepunch's mounts use. `Build` copies them into the build's `Assets/eye_thumbs`, which s&box mounts for an
 installed mount; mount code can't reach the engine's internal thumbs file system.
 Maps also register `maps/<map>_scriptless.bsp.scene`, built without `MapLoader.IsStoryEntity` classes.
+A map with a sky_camera also registers `maps/<map>_skybox.bsp.scene` (developer only): the 3D skybox area's
+faces, props, sprites, overlays, decals, ropes and lights at native size, plus the 2D sky, because the engine
+draws the skybox scene's sky behind a `Skybox3D` rather than the map's. The map holds a `Skybox3D` scaled by the
+sky_camera's scale about its origin, with the sky_camera's fog as its `FogOverride`, and an `EyeSkybox` that
+loads the skybox scene by path when the map loads. Fog colours are converted from Source's gamma space to the
+linear colour s&box's `Fog` blends in; fog uses view depth, has no sun glare and doesn't fog the 2D sky.
 Without a matching ammo resource the host can provide unlimited reserve ammunition.
 
 `EyeMapLogic` belongs to one imported world. It indexes names before firing initial outputs.

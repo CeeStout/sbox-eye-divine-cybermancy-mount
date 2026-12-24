@@ -160,9 +160,10 @@ internal sealed partial class MapLoader
 		// A scale above 25 is a size in units in some Source branches; otherwise it multiplies the texture.
 		var sprite = SpriteFor( SpriteMaterial( name ), out var size );
 		if ( sprite is null ) return;
+		bool inSky = InSkybox( entity.Origin, sky );
+		if ( Elsewhere( inSky ) ) return;
 		var color = RenderColor( entity );
 		var go = new GameObject( parent, true, $"{entity.ClassName} {System.IO.Path.GetFileNameWithoutExtension( name )}" );
-		bool inSky = InSkybox( entity.Origin, sky );
 		go.WorldPosition = inSky ? sky.ToWorld( entity.Origin ) : entity.Origin;
 		var renderer = go.Components.Create<SpriteRenderer>();
 		renderer.Sprite = sprite;
@@ -188,6 +189,7 @@ internal sealed partial class MapLoader
 		if ( sprite is null ) return;
 		float w = entity.GetFloat( "HorizontalGlowSize", 30 ), h = entity.GetFloat( "VerticalGlowSize", 30 );
 		bool inSky = InSkybox( entity.Origin, sky );
+		if ( Elsewhere( inSky ) ) return;
 		var go = new GameObject( parent, true, "env_lightglow" );
 		go.WorldPosition = inSky ? sky.ToWorld( entity.Origin ) : entity.Origin;
 		var renderer = go.Components.Create<SpriteRenderer>();
@@ -246,6 +248,7 @@ internal sealed partial class MapLoader
 		if ( NearestSurface( entity.Origin, 12 ) is not { } hit ) return;
 
 		bool inSky = InSkybox( entity.Origin, sky );
+		if ( Elsewhere( inSky ) ) return;
 		var go = new GameObject( parent, true, $"infodecal {System.IO.Path.GetFileName( name )}" );
 		go.WorldPosition = inSky ? sky.ToWorld( hit.Point ) : hit.Point;
 		// The decal projects along its forward axis, into the surface; Source aligns its up with world up
@@ -413,6 +416,7 @@ internal sealed partial class MapLoader
 		float sag = MathF.Sqrt( 3f * span * slack / 8f );
 		int segments = Math.Clamp( (int)(span / 16), 12, 48 );
 		bool inSky = InSkybox( a, sky );
+		if ( Elsewhere( inSky ) ) return;
 		var points = new List<Vector3>( segments + 1 );
 		for ( int i = 0; i <= segments; i++ )
 		{

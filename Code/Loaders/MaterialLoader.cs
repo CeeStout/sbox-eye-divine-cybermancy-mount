@@ -208,6 +208,9 @@ internal sealed class MaterialFactory
 		var baseName = vmt.GetString( "$basetexture" );
 		var baseTexture = LoadTexture( baseName );
 		material.Set( "Color", baseTexture ?? Texture.White );
+		// The standard shader samples occlusion from its own texture, and an unset texture is the engine's error
+		// checker: ambient light would be darkened in squares. Source materials carry no occlusion map.
+		material.Set( "AmbientOcclusion", Texture.White );
 
 		bool translucent = vmt.GetBool( "$translucent" ) || vmt.GetBool( "$vertexalpha" ) && !vmt.GetBool( "$alphatest" );
 		bool additive = vmt.GetBool( "$additive" );

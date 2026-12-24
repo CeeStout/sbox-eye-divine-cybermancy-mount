@@ -187,6 +187,7 @@ internal sealed partial class MapLoader
 				var forward = -overlay.Normal.Normal;
 
 				bool inSky = InSkybox( center, sky );
+				if ( Elsewhere( inSky ) ) continue;
 				parent ??= new GameObject( world, true, "overlays" );
 				var go = new GameObject( parent, true, $"info_overlay {System.IO.Path.GetFileName( bsp.TexData[texData].Name )}" );
 				go.WorldPosition = inSky ? sky.ToWorld( center ) : center;
