@@ -268,6 +268,8 @@ public sealed partial class EyeMapEntity : Component, Component.ITriggerListener
 		if ( HandleInput( op, arg, activator ) ) return;
 		if ( op == "toggle" && Kind == "ambient_generic" ) op = disabled ? "playsound" : "stopsound";
 		if ( op == "toggle" && !Moves( Kind ) ) op = disabled ? "enable" : "disable";
+		// func_occluder takes Activate and Deactivate (eye.fgd).
+		if ( Kind == "func_occluder" ) op = op switch { "activate" => "enable", "deactivate" => "disable", _ => op };
 		switch ( op )
 		{
 			case "kill":

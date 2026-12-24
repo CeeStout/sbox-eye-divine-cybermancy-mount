@@ -27,6 +27,7 @@ public sealed class EyeVisibility : Component
 	readonly List<(int Occluder, Vector3[] Points, Vector3 Normal)> polygons = [];
 	BBox[] bounds = [];
 	TimeUntil refresh;
+	bool occluding;
 
 	public int AreaAt( Vector3 point )
 	{
@@ -87,7 +88,10 @@ public sealed class EyeVisibility : Component
 			} while ( changed );
 		}
 		var active = polygons.Where( p => occluders.TryGetValue( p.Occluder, out var node ) && node.IsValid() && node.IsActiveOnMap ).ToArray();
-		if ( active.Length == 0 && previous.SetEquals( visible ) ) return;
+		// Nothing to redo while no occluder is on and the areas are the same, unless one just went off: the props it
+		// hid come back.
+		if ( active.Length == 0 && !occluding && previous.SetEquals( visible ) ) return;
+		occluding = active.Length > 0;
 		previous.Clear();
 		previous.UnionWith( visible );
 		for ( int i = 0; i < Props.Count; i++ )
@@ -143,5 +147,6 @@ public sealed class EyeVisibility : Component
 		foreach ( var prop in hidden ) if ( prop.IsValid() ) prop.Enabled = true;
 		hidden.Clear();
 		previous.Clear();
+		occluding = false;
 	}
 }
