@@ -164,6 +164,15 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 			// Some scripts only fill the NPC slot, or name a Half-Life 2 entry E.Y.E. has no waves for.
 			w.AttackSound = melee ? null : FirstSound( script.Sound( "single_shot" ), script.Sound( "single_shot_npc" ), script.Sound( "double_shot" ) );
 			w.DryFireSound = Sound( script.Sound( "empty" ) );
+			if ( !melee )
+			{
+				var loops = WeaponStats.FireLoops( script.ClassName );
+				SoundEvent Slot( string slot ) => slot is null ? null : Sound( script.Sound( slot ) );
+				w.LoopSound = Slot( loops.Loop );
+				w.LoopTailSound = Slot( loops.Tail );
+				w.AltLoopSound = Slot( loops.AltLoop );
+				w.AltLoopTailSound = Slot( loops.AltTail );
+			}
 
 			if ( view.First( "ACT_VM_RELOAD" ) is { Duration: > 0 } reload ) w.ReloadTime = Math.Clamp( reload.Duration, 0.4f, 5f );
 			if ( view.First( "ACT_VM_DRAW" ) is { Duration: > 0 } draw ) w.DeployTime = Math.Clamp( draw.Duration, 0.15f, 1.5f );
@@ -308,6 +317,7 @@ internal sealed class WeaponPartLoader( WeaponDefinition weapon, bool viewModel 
 				part.MissSequences = Names( table.ByActivity( "ACT_VM_MISSCENTER" ).Concat( table.ByActivity( "ACT_VM_MISSLEFT" ) ).Concat( table.ByActivity( "ACT_VM_MISSRIGHT" ) ) );
 				part.RecoilSequences = new[] { "ACT_VM_RECOIL1", "ACT_VM_RECOIL2", "ACT_VM_RECOIL3" }.Select( a => table.First( a )?.Name ).Where( n => n is not null ).ToList();
 				part.AltFireSequence = table.First( "ACT_VM_SECONDARYATTACK" )?.Name;
+				part.AutoplayTracks = SequenceTable.AutoplayTracks( Host, path );
 
 				// Sight levels in the order WeaponPrefabLoader.SightZoom gives them; E.Y.E.'s models name them alike.
 				foreach ( var (raise, idle, fire) in new[] { ("idletoiron", "ironidle", "ironattack"), ("draw_z1", "z1idle", "z1attack"), ("draw_z2", "z2idle", "z2attack") } )

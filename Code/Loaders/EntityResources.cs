@@ -252,6 +252,53 @@ internal sealed record SequenceInfo( string Name, string Activity, float Duratio
 internal static class SequenceTable
 {
 	/// <summary>
+	/// The model's own autoplay delta sequences (STUDIO_AUTOPLAY | STUDIO_DELTA, which Source layers onto every
+	/// sequence, such as E.Y.E.'s animated sight reticles) as tracks for the bones they move.
+	/// </summary>
+	public static List<Entities.EyeBoneTrack> AutoplayTracks( EyeGameMount mount, string path )
+	{
+		var tracks = new List<Entities.EyeBoneTrack>();
+		var bytes = mount.Content.Read( path );
+		if ( bytes is null ) return tracks;
+		var mdl = MdlFile.Read( bytes );
+		byte[] ani = null;
+		foreach ( var sequence in mdl.Sequences )
+		{
+			if ( (sequence.Flags & MdlFile.StudioAutoplay) == 0 || sequence.Animations.Length == 0 ) continue;
+			var desc = mdl.Animations[sequence.Animations[0]];
+			if ( (desc.Flags & MdlFile.StudioDelta) == 0 ) continue;
+			if ( ani is null && mdl.AnimBlocks.Count > 0 ) ani = mount.Content.Read( mdl.AnimBlockName ?? path[..^4] + ".ani" ) ?? mount.Content.Read( path[..^4] + ".ani" );
+			Transform[][] frames;
+			try { frames = AnimationDecoder.Decode( mdl, desc, ani ); }
+			catch ( Exception e )
+			{
+				mount.Report.Fail<object>( "animation", $"{path}:{sequence.Name}", e.Message, null );
+				continue;
+			}
+			if ( frames.Length == 0 ) continue;
+			for ( int b = 0; b < mdl.Bones.Count; b++ )
+			{
+				bool moves = false, turns = false;
+				foreach ( var frame in frames )
+				{
+					if ( b >= frame.Length ) break;
+					moves |= frame[b].Position.LengthSquared > 1e-6f;
+					turns |= frame[b].Rotation.Angle() > 0.05f;
+				}
+				if ( !moves && !turns ) continue;
+				tracks.Add( new Entities.EyeBoneTrack
+				{
+					Bone = mdl.Bones[b].Name,
+					Fps = desc.Fps > 0 ? desc.Fps : 30,
+					Offsets = frames.Select( f => b < f.Length ? f[b].Position : Vector3.Zero ).ToList(),
+					Rotations = turns ? frames.Select( f => b < f.Length ? f[b].Rotation : Rotation.Identity ).ToList() : [],
+				} );
+			}
+		}
+		return tracks;
+	}
+
+	/// <summary>
 	/// The sequences an s&amp;box model converted from this file has, in the same order and with the same
 	/// de-duplication as <see cref="ModelAnimations"/>: its own, then each include's.
 	/// </summary>

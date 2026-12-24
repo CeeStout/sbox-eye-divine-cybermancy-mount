@@ -13,11 +13,26 @@ public sealed class EyeSoundCue
 }
 
 /// <summary>
+/// One bone's share of an autoplay layer (Source's STUDIO_AUTOPLAY delta sequences, such as E.Y.E.'s "viseur"
+/// reticles): an offset from the bone's animated local position for each frame, looping over time.
+/// </summary>
+public sealed class EyeBoneTrack
+{
+	[Property] public string Bone { get; set; }
+	[Property] public float Fps { get; set; } = 30;
+	[Property] public List<Vector3> Offsets { get; set; } = [];
+	/// <summary>Per frame rotation on top of the animated one; empty when the layer only moves the bone.</summary>
+	[Property] public List<Rotation> Rotations { get; set; } = [];
+}
+
+/// <summary>
 /// A Source view model played by sequence. E.Y.E.'s v_ models carry their arms and play one sequence at a
 /// time, chosen by activity (ACT_VM_DRAW, ACT_VM_PRIMARYATTACK, ACT_VM_RELOAD...): the sequence names for
 /// each are found when the prefab is built and stored here. One-shot sequences return to the idle of the
 /// current pose: hip, a sight level (iron sight, scope zooms) or lowered for sprinting. Sounds the model's
 /// animation events call for (the reload's magazine and bolt sounds) play as the sequence passes them.
+/// Autoplay layers, which Source adds on top of every sequence (the sights' animated reticles), are applied to
+/// their bones each frame.
 /// </summary>
 [Title( "E.Y.E. View Model" ), Category( "E.Y.E." ), Icon( "pan_tool" )]
 public sealed class EyeViewModel : BaseWeaponModel
@@ -41,8 +56,11 @@ public sealed class EyeViewModel : BaseWeaponModel
 	[Property, Feature( "Sprint" )] public string LoweredIdleSequence { get; set; }
 	[Property, Feature( "Sprint" )] public string RaiseSequence { get; set; }
 
-	/// <summary>Both barrels or both guns at once (ACT_VM_SECONDARYATTACK), for the second fire mode.</summary>
+	/// <summary>The shot in the second fire mode (ACT_VM_SECONDARYATTACK): both barrels, both guns, the high-speed burst.</summary>
 	[Property] public string AltFireSequence { get; set; }
+
+	/// <summary>Autoplay layers, added to whatever sequence plays.</summary>
+	[Property, Feature( "Sights" )] public List<EyeBoneTrack> AutoplayTracks { get; set; } = [];
 
 	[Property] public List<EyeSoundCue> SoundCues { get; set; } = [];
 
@@ -104,7 +122,7 @@ public sealed class EyeViewModel : BaseWeaponModel
 		base.OnAttack( hitPoint, origin );
 
 		string sequence = null;
-		if ( weapon is { AltMode: true, FireMode: EyeFireMode.Double } ) sequence = AltFireSequence;
+		if ( weapon is { AltMode: true } && !string.IsNullOrEmpty( AltFireSequence ) ) sequence = AltFireSequence;
 		if ( sequence is null && aim > 0 ) sequence = At( AimFireSequences, aim - 1 );
 		if ( sequence is null && weapon is { ShotsFired: > 0 } && RecoilSequences.Count > 0 )
 			sequence = RecoilSequences[Math.Min( weapon.ShotsFired - 1, RecoilSequences.Count - 1 )];
@@ -138,6 +156,83 @@ public sealed class EyeViewModel : BaseWeaponModel
 		if ( !returnsToIdle || sinceStarted < 0.1f ) return;
 		if ( sequence.Name != playing || sequence.IsFinished || sequence.TimeNormalized >= 0.999f )
 			Play( CurrentIdle, loop: true );
+	}
+
+	protected override void OnPreRender()
+	{
+		base.OnPreRender();
+		ApplyAutoplay();
+	}
+
+	// ---- Autoplay layers ------------------------------------------------------------------------------------
+
+	Model autoplayModel;
+	int[] autoplayBones; // tracked bones and their descendants, parents first
+	Dictionary<int, List<EyeBoneTrack>> tracksByBone;
+	readonly Dictionary<int, Transform> overridden = new();
+
+	void ApplyAutoplay()
+	{
+		if ( AutoplayTracks is not { Count: > 0 } || !Renderer.IsValid() || Renderer.Model is not { } model ) return;
+		if ( autoplayModel != model ) PrepareAutoplay( model );
+		if ( autoplayBones is not { Length: > 0 } ) return;
+
+		var bones = model.Bones;
+		float time = Time.Now;
+		overridden.Clear();
+		foreach ( int index in autoplayBones )
+		{
+			var bone = bones.AllBones[index];
+			if ( !Renderer.TryGetBoneTransformAnimation( bone.Name, out var animated ) ) continue;
+			var parent = bone.Parent;
+			Transform parentAnimated = Renderer.WorldTransform, parentFinal;
+			if ( parent is not null && Renderer.TryGetBoneTransformAnimation( parent.Name, out var p ) ) parentAnimated = p;
+			parentFinal = parent is not null && overridden.TryGetValue( parent.Index, out var o ) ? o : parentAnimated;
+
+			var local = parentAnimated.ToLocal( animated );
+			if ( tracksByBone.TryGetValue( index, out var tracks ) )
+				foreach ( var track in tracks ) local = Sample( track, time, local );
+			var world = parentFinal.ToWorld( local );
+			// The override is relative to the renderer (tested), though the engine documents it as world space.
+			Renderer.SetBoneTransform( bone, Renderer.WorldTransform.ToLocal( world ) );
+			overridden[index] = world;
+		}
+	}
+
+	static Transform Sample( EyeBoneTrack track, float time, Transform local )
+	{
+		int count = track.Offsets.Count;
+		if ( count == 0 ) return local;
+		float frame = time * MathF.Max( track.Fps, 1 ) % count;
+		int a = (int)frame % count, b = (a + 1) % count;
+		float t = frame - MathF.Floor( frame );
+		local.Position += Vector3.Lerp( track.Offsets[a], track.Offsets[b], t );
+		if ( track.Rotations.Count == count ) local.Rotation *= Rotation.Slerp( track.Rotations[a], track.Rotations[b], t );
+		return local;
+	}
+
+	void PrepareAutoplay( Model model )
+	{
+		autoplayModel = model;
+		tracksByBone = new();
+		var all = model.Bones.AllBones;
+		var included = new bool[all.Count];
+		foreach ( var track in AutoplayTracks )
+		{
+			var bone = model.Bones.GetBone( track.Bone );
+			if ( bone is null ) continue;
+			if ( !tracksByBone.TryGetValue( bone.Index, out var list ) ) tracksByBone[bone.Index] = list = [];
+			list.Add( track );
+			included[bone.Index] = true;
+		}
+		// Overriding a bone doesn't carry its children with it: move them too, unchanged relative to it.
+		var order = new List<int>();
+		for ( int i = 0; i < all.Count; i++ )
+		{
+			if ( !included[i] && all[i].Parent is { } parent && included[parent.Index] ) included[i] = true;
+			if ( included[i] ) order.Add( i );
+		}
+		autoplayBones = order.ToArray();
 	}
 
 	void PlayCues( SkinnedModelRenderer.SequenceAccessor sequence )

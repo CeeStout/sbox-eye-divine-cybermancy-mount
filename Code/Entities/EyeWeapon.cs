@@ -60,8 +60,19 @@ public sealed class EyeWeapon : BaseCombatWeapon
 	/// <summary>Seconds between shots in the second mode; 0 keeps the primary rate.</summary>
 	[Property, Feature( "Handling" )] public float AltDelay { get; set; }
 
+	/// <summary>
+	/// A looping fire sound played while the trigger is held in the first mode, in place of <see cref="BaseCombatWeapon.AttackSound"/>
+	/// (E.Y.E.'s automatic guns loop one sound and end it with a tail).
+	/// </summary>
+	[Property, Feature( "Sounds" )] public SoundEvent LoopSound { get; set; }
+	[Property, Feature( "Sounds" )] public SoundEvent LoopTailSound { get; set; }
+
+	/// <summary>The second mode's loop and tail. Without them the second mode plays <see cref="BaseCombatWeapon.AttackSound"/> per shot.</summary>
+	[Property, Feature( "Sounds" )] public SoundEvent AltLoopSound { get; set; }
+	[Property, Feature( "Sounds" )] public SoundEvent AltLoopTailSound { get; set; }
+
 	/// <summary>True while the second fire mode is selected.</summary>
-	public bool AltMode { get; private set; }
+	[Sync] public bool AltMode { get; set; }
 
 	/// <summary>The sight level in use: 0 is hip fire, 1 the first entry of <see cref="AimZoom"/>.</summary>
 	public int AimLevel { get; private set; }
@@ -141,7 +152,17 @@ public sealed class EyeWeapon : BaseCombatWeapon
 		bool swing = PrimaryMelee || (SecondaryMelee && shot.Origin.HasValue);
 		if ( !swing )
 		{
-			base.OnShootEffects( shot );
+			if ( CurrentLoop is null || shot.NoEvents )
+			{
+				base.OnShootEffects( shot );
+				return;
+			}
+			// The loop replaces the per-shot sound.
+			var single = AttackSound;
+			AttackSound = null;
+			try { base.OnShootEffects( shot ); }
+			finally { AttackSound = single; }
+			if ( !Application.IsDedicatedServer ) ShotSound();
 			return;
 		}
 		LastAttackWasMelee = true;
@@ -197,9 +218,44 @@ public sealed class EyeWeapon : BaseCombatWeapon
 		AltMode = alt;
 		if ( baseDelay < 0 ) { baseDelay = PrimaryDelay; baseAutomatic = PrimaryAutomatic; }
 		bool single = alt && FireMode == EyeFireMode.Single;
+		bool rate = alt && FireMode is EyeFireMode.Single or EyeFireMode.Rate;
 		PrimaryAutomatic = !single && baseAutomatic;
-		PrimaryDelay = single && AltDelay > 0 ? AltDelay : baseDelay;
+		PrimaryDelay = rate && AltDelay > 0 ? AltDelay : baseDelay;
+		StopLoop( tail: false );
 		if ( DryFireSound is not null ) GameObject.PlaySound( DryFireSound );
+	}
+
+	// ---- Fire loops -----------------------------------------------------------------------------------------
+	// Played on every peer from the shot effects; the loop stops, and its tail plays, once shots stop coming.
+
+	SoundHandle loop;
+	SoundEvent loopTail;
+	TimeSince sinceLoopShot;
+
+	SoundEvent CurrentLoop => AltMode ? AltLoopSound : LoopSound;
+
+	void ShotSound()
+	{
+		var sound = CurrentLoop;
+		sinceLoopShot = 0;
+		if ( loop is { IsPlaying: true } ) return;
+		loop = GameObject.PlaySound( sound );
+		loopTail = AltMode ? AltLoopTailSound : LoopTailSound;
+	}
+
+	void StopLoop( bool tail )
+	{
+		if ( loop is null ) return;
+		loop.Stop( 0.05f );
+		loop = null;
+		if ( tail && loopTail is not null ) GameObject.PlaySound( loopTail );
+	}
+
+	void UpdateLoop()
+	{
+		if ( loop is null ) return;
+		// A shot is due every PrimaryDelay; allow a frame or two of slack before calling the burst over.
+		if ( sinceLoopShot > PrimaryDelay + 0.08f || !IsHeld ) StopLoop( tail: true );
 	}
 
 	public override Vector2 CurrentSpread => base.CurrentSpread * (AimLevel > 0 ? AimSpreadScale : 1f);
@@ -213,6 +269,7 @@ public sealed class EyeWeapon : BaseCombatWeapon
 	protected override void OnHolstered()
 	{
 		base.OnHolstered();
+		StopLoop( tail: false );
 		AimLevel = 0;
 		Lowered = false;
 		punch = punchVelocity = default;
@@ -325,5 +382,12 @@ public sealed class EyeWeapon : BaseCombatWeapon
 	{
 		base.OnUpdate();
 		if ( PickupModel.IsValid() && PickupModel.Enabled == IsHeld ) PickupModel.Enabled = !IsHeld;
+		UpdateLoop();
+	}
+
+	protected override void OnDisabled()
+	{
+		base.OnDisabled();
+		StopLoop( tail: false );
 	}
 }

@@ -34,6 +34,7 @@ public sealed partial class MdlFile
 {
 	public const int StudioLooping = 0x0001;
 	public const int StudioDelta = 0x0004;
+	public const int StudioAutoplay = 0x0008;
 	public const int StudioAllZeros = 0x0020;
 
 	internal BinarySpan Data { get; private init; }

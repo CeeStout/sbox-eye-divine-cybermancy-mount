@@ -204,6 +204,11 @@ The mount registers prefabs from the local weapon manifest, scripts and modding 
 and view kick come from `WeaponStats`, a table read from E.Y.E.'s weapon classes in `bin/server.dll`
 (damage ÷ 10, a mount scale). Sights, sprint poses, recoil sequences and animation-event sounds
 (`AE_CL_PLAYSOUND`, event 5004) come from the view model's sequences; zoom amounts are mount defaults.
+Every E.Y.E. gun toggles a fire mode field between 1 (default) and 4; `WeaponStats` records what each class's
+fire code does with mode 4, and `WeaponStats.FireLoops` the sound slots it loops through `WeaponSound`.
+Autoplay delta sequences (`STUDIO_AUTOPLAY | STUDIO_DELTA`, the sights' `viseur_autoplay`) become
+`EyeBoneTrack`s that `EyeViewModel` adds to the animated bones each frame. `SetBoneTransform` takes a
+transform relative to the renderer, although the engine documents it as world space.
 Maps also register `maps/<map>_scriptless.bsp.scene`, built without `MapLoader.IsStoryEntity` classes.
 Without a matching ammo resource the host can provide unlimited reserve ammunition.
 

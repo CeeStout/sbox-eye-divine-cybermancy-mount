@@ -102,7 +102,11 @@ is divided by 10 to fit s&box's 100-health scale (a mount choice). Shotguns fire
   Aiming narrows the spread to half. The zoom amounts (0.8, 0.5 and 0.25 of the normal field of view) are
   mount defaults.
 - **Use + Attack2** switches fire mode on weapons that have two. The FKO KA93, S6000 and Motra switch to single
-  shots. The Betty Boom fires both barrels and the dual BK13 both pistols.
+  shots. The Betty Boom fires both barrels and the dual BK13 both pistols. The Croon HS010 switches to its
+  high-speed mode (0.04 s instead of 0.05 s). The Caw Hammer's default mode fires every 0.2 s on its fire loop;
+  its second mode waits for the pump (0.4 s) and fires single-shot sounds.
+- The Caw Hammer and Croon HS010 play their looping fire sounds while the trigger is held, ending with a tail.
+- Sights show their animated reticles (the models' autoplay layers).
 - Sprinting lowers the gun, and reloads and other view-model animations play their own sounds.
 - On blade combinations (pistol and katana), Attack2 swings the blade.
 

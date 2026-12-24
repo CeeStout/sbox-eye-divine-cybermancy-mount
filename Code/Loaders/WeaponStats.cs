@@ -11,6 +11,8 @@ public enum EyeFireMode
 	Single,
 	/// <summary>Both barrels (or both pistols) at once: twice the pellets for twice the ammo.</summary>
 	Double,
+	/// <summary>The same trigger at another rate, <see cref="WeaponStats.AltInterval"/>, with the second mode's fire sounds.</summary>
+	Rate,
 }
 
 /// <summary>
@@ -58,7 +60,8 @@ internal sealed record WeaponStats( int Clip, float Interval, float Cone, float 
 		["weapon_BK13"] = new( 20, 0.1f, 0, 70, 103, 1, K( -1.5f, -1.2f, -1.1f, 1.1f ), 2, 6, false ),
 		["weapon_BK13_KATANA"] = new( 20, 0.1f, 0, 70, 103, 1, K( -1.5f, -1.2f, -1.1f, 1.1f ), 2, 6, false ),
 		["weapon_BK13_damocles"] = new( 20, 0.1f, 0, 70, 103, 1, K( -1.5f, -1.2f, -1.1f, 1.1f ), 2, 6, false ),
-		["weapon_CROON_HS"] = new( 100, 0.05f, 0.06976f, 45, 85, 1, K( -1.1f, -0.9f, -2.3f, 2.3f ), 10, 20, true ),
+		// Mode 4 of CWeaponCROON_HS fires at 0.04 s with its high-speed loop (Special2/Special4) instead of 0.05 s.
+		["weapon_CROON_HS"] = new( 100, 0.05f, 0.06976f, 45, 85, 1, K( -1.1f, -0.9f, -2.3f, 2.3f ), 10, 20, true, EyeFireMode.Rate, 0.04f ),
 		["weapon_FKO_KA93"] = new( 30, 0.1f, 0.04362f, 120, 145, 1, K( -2.5f, -2.0f, -1.5f, 1.5f ), 4, 20, true, EyeFireMode.Single ),
 		["weapon_S6000"] = new( 100, 0.06f, 0.0349f, 62, 90, 1, K( -1.7f, -1.2f, -1.1f, 1.1f ), 5, 30, true, EyeFireMode.Single, 0.12f ),
 		["weapon_TRK"] = new( 5, 0.8f, 0.01745f, 222, 260, 1, K( -19.5f, -16.8f, -9.2f, 9.2f ), 1, 1, false ),
@@ -68,7 +71,9 @@ internal sealed record WeaponStats( int Clip, float Interval, float Cone, float 
 		// The Excidium's damage is applied outside its fire code: 0 leaves the mount's sniper default in place.
 		["weapon_excidium"] = new( 5, 0.75f, 0, 0, 0, 1, default, 1, 1, false ),
 		["weapon_hunting"] = new( 8, 0.4f, 0.01745f, 233, 270, 1, K( -15.5f, -13.5f, -5.2f, 5.2f ), 1, 1, false ),
-		["weapon_caw_hammer"] = new( 10, 0.2f, 0.06105f, 38, 54, 8, K( -4.5f, -3.2f, -3.2f, 3.2f ), 3, 5, false ),
+		// CWeaponCawHammer's default mode fires every 0.2 s without waiting for the pump, playing its fire loop
+		// (Special2, tail Special3); mode 4 waits for the pump, 0.4 s, with the single shot sound.
+		["weapon_caw_hammer"] = new( 10, 0.2f, 0.06105f, 38, 54, 8, K( -4.5f, -3.2f, -3.2f, 3.2f ), 3, 5, true, EyeFireMode.Rate, 0.4f ),
 		["weapon_bosco"] = new( 25, 0.5f, 0.02618f, 125, 165, 1, K( -1.4f, -0.9f, -0.9f, 0.9f ), 2, 5, false ),
 		["weapon_GCTG222"] = new( 6, 0.25f, 0.02618f, 177, 210, 1, K( -7f, -6f, -2f, 1f ), 1, 3, false ),
 		["weapon_FKO_Black"] = new( 13, 0.18f, 0.0349f, 105, 124, 1, K( -3.2f, -3f, -1.8f, 1.8f ), 1, 3, false ),
@@ -76,4 +81,17 @@ internal sealed record WeaponStats( int Clip, float Interval, float Cone, float 
 	};
 
 	public static WeaponStats Find( string className ) => className is not null && Table.TryGetValue( className, out var stats ) ? stats : null;
+
+	/// <summary>
+	/// Weapon script sound slots the game's code loops while firing, per mode: the slot it calls WeaponSound with
+	/// on each shot, and the tail that ends it. Null means that mode plays the single shot sound.
+	/// </summary>
+	static readonly Dictionary<string, (string Loop, string Tail, string AltLoop, string AltTail)> Loops = new( StringComparer.OrdinalIgnoreCase )
+	{
+		["weapon_caw_hammer"] = ("special2", "special3", null, null),
+		["weapon_CROON_HS"] = ("special1", "special3", "special2", "special4"),
+	};
+
+	public static (string Loop, string Tail, string AltLoop, string AltTail) FireLoops( string className ) =>
+		className is not null && Loops.TryGetValue( className, out var loops ) ? loops : default;
 }
