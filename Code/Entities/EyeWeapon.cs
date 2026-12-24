@@ -279,6 +279,8 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 			Lowered = lower;
 			EyeView?.SetPose( AimLevel, Lowered );
 		}
+
+		ReloadWhenEmpty();
 	}
 
 	/// <summary>Whether Use would press something: a pressable within reach under the crosshair.</summary>
@@ -391,10 +393,47 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 
 	public override Vector2 CurrentSpread => base.CurrentSpread * (AimLevel > 0 ? AimSpreadScale : 1f);
 
+	// The reload leaves the sight and the lowered pose at once: their transitions would play over it.
 	protected override void OnReloadStarted()
 	{
+		AimLevel = 0;
+		Lowered = false;
 		base.OnReloadStarted();
-		SetAim( 0 );
+	}
+
+	// ---- Ammo -----------------------------------------------------------------------------------------------
+	// Players draw on their inventory's reserve; NPCs hold a BaseNpcInventory, whose reserve never runs out.
+
+	/// <summary>
+	/// Source shoots characters through their hitboxes, never their movement hull. The hull here is a box
+	/// (tagged "playercontroller") wider than the body, which a trace meets first; when a shot hits one whose
+	/// character has hitboxes, look past it so the hitbox behind decides the hit and its hit group (a headshot).
+	/// </summary>
+	protected override SceneTrace BulletTrace( Ray ray, float distance, float radius )
+	{
+		var trace = base.BulletTrace( ray, distance, radius );
+		for ( int i = 0; i < 4; i++ )
+		{
+			var tr = trace.Run();
+			if ( !tr.Hit || tr.Hitbox is not null || tr.Shape?.Collider?.GameObject is not { } hull ) break;
+			if ( !hull.Tags.Has( "playercontroller" ) || hull.Root.GetComponentInChildren<ModelHitboxes>() is null ) break;
+			trace = trace.IgnoreGameObject( hull );
+		}
+		return trace;
+	}
+
+	TimeSince sinceAutoReload;
+
+	/// <summary>
+	/// Source reloads an empty magazine by itself once the last shot is done (CBaseCombatWeapon::ItemPostFrame),
+	/// without waiting for another pull of the trigger.
+	/// </summary>
+	void ReloadWhenEmpty()
+	{
+		if ( !AutoReload || !UsesPrimaryClip || Clip1 > 0 || IsReloading || NextPrimaryFire > 0 || sinceAutoReload < 0.5f ) return;
+		if ( !CanReload() ) return;
+		sinceAutoReload = 0;
+		Reload();
 	}
 
 	protected override void OnHolstered()

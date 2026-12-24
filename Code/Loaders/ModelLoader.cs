@@ -142,6 +142,8 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 			builder.AddAttachment( attachment.Name, attachment.Position, attachment.Rotation, parent );
 		}
 
+		AddHitboxes( builder, mdl, boneNames );
+
 		// Collision and ragdoll
 		AddPhysics( builder, mdl, bind, boneNames );
 
@@ -153,6 +155,37 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 		if ( mdl.EyePosition != Vector3.Zero ) builder.WithEyePosition( mdl.EyePosition );
 		return builder.Create();
 	}
+
+	/// <summary>
+	/// The model's hitboxes, each a box on its bone, tagged with its hit group ("head", "chest", "stomach", "arm",
+	/// "leg", "gear") so that a bullet's damage says where it landed, as Source's hit groups do.
+	/// </summary>
+	static void AddHitboxes( ModelBuilder builder, MdlFile mdl, string[] boneNames )
+	{
+		if ( mdl.Hitboxes.Count == 0 ) return;
+		var set = builder.AddHitboxSet( "default" );
+		for ( int i = 0; i < mdl.Hitboxes.Count; i++ )
+		{
+			var hitbox = mdl.Hitboxes[i];
+			if ( (uint)hitbox.Bone >= (uint)boneNames.Length || hitbox.Bounds.Size.Length < 0.01f ) continue;
+			var box = set.AddBox( string.IsNullOrWhiteSpace( hitbox.Name ) ? $"hitbox{i}" : hitbox.Name, boneNames[hitbox.Bone], hitbox.Bounds );
+			foreach ( var tag in HitGroupTags( hitbox.Group ) ) box.AddTag( tag );
+		}
+	}
+
+	/// <summary>Source's HITGROUP_ values as tags: left and right limbs share "arm" and "leg" and keep their side.</summary>
+	internal static string[] HitGroupTags( int group ) => group switch
+	{
+		1 => ["head"],
+		2 => ["chest"],
+		3 => ["stomach"],
+		4 => ["arm", "left"],
+		5 => ["arm", "right"],
+		6 => ["leg", "left"],
+		7 => ["leg", "right"],
+		10 => ["gear"],
+		_ => [],
+	};
 
 	static string UniqueName( string name, string[] existing, int count )
 	{

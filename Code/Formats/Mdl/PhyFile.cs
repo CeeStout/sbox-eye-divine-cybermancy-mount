@@ -89,6 +89,13 @@ public sealed class PhyFile
 			int pointOffset = ledge + d.S32( ledge );
 			int triangles = d.S16( ledge + 12 );
 			if ( triangles <= 0 ) break;
+			// A ledge with children is the convex hull of the pieces below it in the ledge tree, kept for the
+			// broad phase. Adding it as a shape would fill in a concave prop (a corridor's inside becomes solid).
+			if ( (d.U32( ledge + 8 ) & 3) != 0 )
+			{
+				ledge += 16 + triangles * 16;
+				continue;
+			}
 
 			var indices = new HashSet<int>();
 			for ( int t = 0; t < triangles; t++ )

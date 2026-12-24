@@ -97,11 +97,12 @@ public sealed class EyeNpc : BaseCombatNpc
 	}
 
 	/// <summary>
-	/// Source drops walking NPCs to the floor as they spawn, so maps place them a little above it; the engine's
-	/// NPC would stand where it was put, in the air. It snaps onto what's within a short drop below (from just
-	/// above its origin, which also lifts one set slightly into the floor). A flier placed higher keeps its height.
+	/// Source drops NPCs to the floor as they spawn (UTIL_DropToFloor, up to 256 units), so maps place them above
+	/// it, some a good way up; the engine's NPC would stand where it was put, in the air. It snaps onto what's
+	/// below within the same drop (from just above its origin, which also lifts one set slightly into the floor).
+	/// The game's flier, the interceptor, isn't an EyeNpc.
 	/// </summary>
-	const float MaxSpawnDrop = 48;
+	const float MaxSpawnDrop = 256;
 
 	protected override void OnStart()
 	{
@@ -154,7 +155,7 @@ public sealed class EyeNpc : BaseCombatNpc
 			Say( PainSound );
 			sincePain = 0;
 		}
-		GetComponent<EyeNpcAnimator>()?.Flinch();
+		GetComponent<EyeNpcAnimator>()?.Flinch( damage.DamageInfo?.Tags );
 	}
 
 	protected override void OnDeath( IDamageable.DeathEvent death )

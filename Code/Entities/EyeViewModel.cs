@@ -193,7 +193,9 @@ public sealed class EyeViewModel : BaseWeaponModel
 	public override void OnReloadStart()
 	{
 		base.OnReloadStart();
+		// The reload starts from wherever the gun is, and ends at the hip.
 		aim = 0;
+		lowered = false;
 		PlayOnce( ReloadSequence );
 	}
 

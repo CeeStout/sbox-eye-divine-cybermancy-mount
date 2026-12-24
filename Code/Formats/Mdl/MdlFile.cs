@@ -7,6 +7,9 @@ public sealed record MdlBone( string Name, int Parent, Vector3 Position, Rotatio
 
 public sealed record MdlAttachment( string Name, int Bone, Vector3 Position, Rotation Rotation );
 
+/// <summary>A hitbox of the model's first hitbox set: a box in its bone's space, in a hit group (1 head, 2 chest, 3 stomach, 4-7 arms and legs, 10 gear).</summary>
+public sealed record MdlHitbox( int Bone, int Group, BBox Bounds, string Name );
+
 public sealed record MdlMesh( int Material, int VertexOffset, int VertexCount, int MeshId );
 
 public sealed record MdlSubModel( string Name, int VertexIndex, int VertexCount, IReadOnlyList<MdlMesh> Meshes );
@@ -56,6 +59,7 @@ public sealed partial class MdlFile
 	public List<short[]> SkinFamilies { get; } = [];
 	public List<MdlBodyPart> BodyParts { get; } = [];
 	public List<MdlAttachment> Attachments { get; } = [];
+	public List<MdlHitbox> Hitboxes { get; } = [];
 	public List<MdlSequence> Sequences { get; } = [];
 	public List<MdlAnimDesc> Animations { get; } = [];
 	public List<string> IncludeModels { get; } = [];
@@ -94,6 +98,7 @@ public sealed partial class MdlFile
 		mdl.ReadSkins( d.S32( 220 ), d.S32( 224 ), d.S32( 228 ) );
 		mdl.ReadBodyParts( d.S32( 232 ), d.S32( 236 ) );
 		mdl.ReadAttachments( d.S32( 240 ), d.S32( 244 ) );
+		mdl.ReadHitboxes( d.S32( 172 ), d.S32( 176 ) );
 		mdl.ReadAnimations( d.S32( 180 ), d.S32( 184 ) );
 		mdl.ReadSequences( d.S32( 188 ), d.S32( 192 ) );
 		mdl.ReadIncludes( d.S32( 336 ), d.S32( 340 ) );
@@ -178,6 +183,21 @@ public sealed partial class MdlFile
 			int o = index + i * 92;
 			var (pos, rot) = Data.Matrix3x4( o + 12 );
 			Attachments.Add( new MdlAttachment( Data.CString( o + Data.S32( o ) ), Data.S32( o + 8 ), pos, rot ) );
+		}
+	}
+
+	/// <summary>The first hitbox set (mstudiohitboxset_t), which Source uses unless an entity picks another.</summary>
+	void ReadHitboxes( int setCount, int setIndex )
+	{
+		if ( setCount <= 0 || setIndex <= 0 || setIndex + 12 > Data.Length ) return;
+		int count = Data.S32( setIndex + 4 ), index = Data.S32( setIndex + 8 );
+		for ( int i = 0; i < count; i++ )
+		{
+			int o = setIndex + index + i * 68; // mstudiobbox_t
+			if ( o < 0 || o + 68 > Data.Length ) break;
+			int nameIndex = Data.S32( o + 32 );
+			var name = nameIndex != 0 ? Data.CString( o + nameIndex ) : null;
+			Hitboxes.Add( new MdlHitbox( Data.S32( o ), Data.S32( o + 4 ), new BBox( Data.Vec3( o + 8 ), Data.Vec3( o + 20 ) ), name ) );
 		}
 	}
 

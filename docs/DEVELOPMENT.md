@@ -77,7 +77,11 @@ as fallbacks.
   is stored as its own section) and delta animations. Quaternions are kept in the same hemisphere as the
   previous frame because the engine blends component-wise. One-frame sequences get a second identical frame.
 - `$includemodel` libraries are read once per file and matched by bone name (`AnimationCache`).
-- PHY solids become physics bodies. Ragdoll constraints become ball joints with limits. Bodies no
+- PHY solids become physics bodies, one convex shape per IVP ledge. Ledges with children (the
+  `has_children_flag` bits of a compact ledge) are the ledge tree's broad-phase hulls around the pieces below;
+  adding them filled concave props in (821 of E.Y.E.'s 1,497 collision models have them: arches, corridors,
+  door frames), so they're skipped.
+- Ragdoll constraints become ball joints with limits. Bodies no
   constraint joins get a collision exclusion: posed hulls overlap (arms at the hips) and otherwise wedge
   the ragdoll upright. Hulls over 44 points are simplified with IVR, as the engine's own importer does;
   unsimplified they were dropped (character heads had no shape).
@@ -134,6 +138,9 @@ These cost time to discover. Check them again when the engine updates.
 | `GC.*` APIs are not allowed in mount code | Memory is measured from outside (the diagnostics harness) |
 | `LightProbeVolume.Texture` is an RGBA16F volume, grid x × y × (z·6): one run of z slices per face, faces +X +Y +Z −X −Y −Z, in the volume's local space (verified with colour tests) | `AmbientProbes` resamples the BSP's leaf ambient cubes into it; the texture is named so the serialized scene finds it |
 | `SoundEvent.Decibels` is obsolete | Source sound levels become `Distance` |
+| A weapon with no `PrimaryAmmoType` has a bottomless reserve (`int.MaxValue`, the HUD's 999+) | Guns get real ammo types |
+| `BaseCombatWeapon.AutoReload` reloads only from `DryFire`, on a trigger pull with an empty magazine | `EyeWeapon.ReloadWhenEmpty` |
+| A `UseHitboxes` trace returns whichever is closer, a collider or a hitbox; the NPC hull box is closer | `EyeWeapon.BulletTrace` looks past hulls |
 
 ## Diagnostics
 
@@ -215,12 +222,33 @@ to pressables under the crosshair), the dual BK13 (`EyeWeapon.OffhandGun`; its v
 Attack2 with `ACT_VM_PARADECENTER1`. Blocking scales hits in an `IDamageable.IEvents.OnDamaging` listener on the
 weapon; that only reaches damageables that publish the event, as the Sandbox player does.
 
+Reserve ammo: `AmmoTypes` registers one `BaseAmmoResource` per family at `scripts/ammo/<id>.ammo` (the BK13
+pistols share `bk13`, the 444 Bear Killer and its katana pair `bk444`), and an `entities/items/ammo_<id>.prefab`
+box of two magazines (`EyeAmmoPickup`, the engine's `BaseAmmoPickup` handed to the toucher's inventory on touch,
+since the Sandbox game's inventory only picks weapons up itself). The inventory keys reserves by resource path, so the
+types must be real mount resources, not embedded ones. Starting reserves and caps are mount defaults sized after
+the Sandbox game's guns. NPCs hold `BaseNpcInventory`, whose reserve never runs out. `EyeWeapon.ReloadWhenEmpty`
+reloads an empty magazine on its own (Source's `ItemPostFrame`); the engine's `AutoReload` waits for a dry fire.
+
+Hitboxes: `MdlFile.Hitboxes` is the first hitbox set (`mstudiobbox_t`, 68 bytes). `ModelLoader.AddHitboxes`
+adds them with their hit group as tags (`head`, `chest`, `stomach`, `arm`/`leg` plus `left`/`right`, `gear`),
+and NPC prefabs get `ModelHitboxes`. The NPC hull box is then tagged `playercontroller`, as the Sandbox game's
+NPCs' is, and the Sandbox game's guns trace without that tag. A plain `UseHitboxes` trace meets the hull before
+the hitboxes inside, so `EyeWeapon.BulletTrace` looks past a hull whose character has hitboxes. A model without
+hitboxes keeps an untagged hull, which is what gets shot.
+
 NPC crews are factions (`eye_federal`, `eye_jian`, `eye_culter`, `eye_bandit`, `eye_streum`), each friendly to
 itself. The players' crew (point_EYEFaction: Culter unless Jian) sides with players. `EyeNpc.OnDamaged` drops the
 engine's grudge against an attacker its faction likes, so crossfire doesn't split a crew. Map NPCs and spawners
 apply `classave` (My Crew) and their stance keys through `EyeNpc.ApplyMapKeys`. Relationship entities stay on
 once applied (`EyeMapLogic.relations`) so later spawns get them, and EYE_relationship's `class` targets a whole
 crew. Makers with `PlayerArea` spawn at `info_spawn_streum` points.
+
+Placement: NPCs snap to the floor within 256 units as they start (`EyeNpc.OnStart`, Source's `UTIL_DropToFloor`).
+In play, `EyeMapLogic.SettleSpawnPoints` moves a spawn point whose standing room is blocked onto the floor up to
+64 units above it, and removes one with no room there or no floor within 1,024 units below (the map keeps the
+rest): a few of the game's spawns are buried in floors or walls, where Source's stuck check frees the player,
+and a few hang over long drops.
 
 Map selector pictures: `MapLoader.GetThumbnail` returns the game's `materials/vgui/maps/menu_thumb_<map>`
 (borrowing the br_ or cc_ map's for tm_, cm_cu_ and cm_ variants). Maps without one use
@@ -234,7 +262,6 @@ draws the skybox scene's sky behind a `Skybox3D` rather than the map's. The map 
 sky_camera's scale about its origin, with the sky_camera's fog as its `FogOverride`, and an `EyeSkybox` that
 loads the skybox scene by path when the map loads. Fog colours are converted from Source's gamma space to the
 linear colour s&box's `Fog` blends in; fog uses view depth, has no sun glare and doesn't fog the 2D sky.
-Without a matching ammo resource the host can provide unlimited reserve ammunition.
 
 `EyeMapLogic` belongs to one imported world. It indexes names before firing initial outputs.
 Pending outputs use simulation time, file order, a maximum of 8,192 outstanding callbacks
@@ -281,7 +308,7 @@ The inventory check needs the mount enabled. For the motion and extended checks 
 and wait until the player joins. It creates and destroys a temporary test hierarchy.
 
 ```powershell
-foreach ($name in 'EntityInventory', 'MapLogic', 'ExtendedLogic', 'CueLogic', 'WorldLogic', 'MoverLogic', 'WeaponGrips') {
+foreach ($name in 'EntityInventory', 'MapLogic', 'ExtendedLogic', 'CueLogic', 'WorldLogic', 'MoverLogic', 'WeaponGrips', 'Combat') {
     $path = (Resolve-Path "docs/tests/$name.cs").Path
     sbox-cli --call run_csharp (ConvertTo-Json -Compress @{path=$path})
 }
@@ -291,6 +318,10 @@ foreach ($name in 'EntityInventory', 'MapLogic', 'ExtendedLogic', 'CueLogic', 'W
 `MoverLogic` needs a player on a map with occluders and `water_lod_control` (cc_sheep). It covers door blocking
 and reversal, `forceclosed`, ladder dismounts, occluder culling from the ground nodes and water opacity.
 `WeaponGrips` holds every mounted world model on a citizen's `hold_R` and checks the muzzle and hand alignment.
+`Combat` needs a player: it checks a gun's ammo type and reserve, the reload after an emptied magazine, an ammo
+box, the Medikit, and a bullet reaching an NPC's hitboxes. `MapScan` runs on a map scene open in the editor (not play mode)
+and reports missing models and textures, spawn points that play mode will lift or remove, and NPCs placed with
+no floor below; open each map with `open_scene` to sweep all 60.
 `CueLogic` covers dialogue selection, choreography cancellation, nearest positions and the portal plane
 boundary. `ExtendedLogic` needs a player and temporarily adds the mounted weapon fire blocker. Use an
 isolated test session. `MapData.cs` is an optional heavier editor check. It reads BSPs through the mounted

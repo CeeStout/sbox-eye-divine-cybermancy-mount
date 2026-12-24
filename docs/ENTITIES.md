@@ -113,7 +113,7 @@ Regenerate the counts with [EntityInventory.cs](tests/EntityInventory.cs).
 | `filter_activator_name` | 22 | Map I/O |
 | `eye_shopping` | 21 | Host event - shop request |
 | `spawner_control` | 20 | Select numbered solo spawn group |
-| `npc_interceptor` | 18 | Model, track movement and ranged attack |
+| `npc_interceptor` | 18 | Model, flight along its path_track route (turning to face it) and ranged attack |
 | `func_door_rotating` | 18 | Motion or use; blocking with dmg, reversal, linked doors and forceclosed |
 | `env_ar2explosion` | 18 | Radial impulse, damage and flash |
 | `func_dustmotes` | 18 | Box particle approximation |
@@ -166,6 +166,6 @@ Regenerate the counts with [EntityInventory.cs](tests/EntityInventory.cs).
 | `trigger_noshoot` | 1 | Overlapping fire blockers for mounted weapons |
 | `point_teleport` | 1 | Relocate named targets |
 | `weapon_FKO_Black` | 1 | Weapon pickup prefab |
-| `item_ammo_balckcrow` | 1 | Ammo box model and host pickup event |
+| `item_ammo_balckcrow` | 1 | Ammo box model; touching it refills every reserve the player's guns use, and fires the host pickup event |
 | `point_EYESaintDoor` | 1 | Host event - host must supply the door condition |
 | `alive_counter` | 1 | Local EyeNpc counts and value outputs, no class filters |

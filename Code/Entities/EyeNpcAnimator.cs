@@ -102,11 +102,19 @@ public sealed class EyeNpcAnimator : Component, BaseCombatWeapon.IEvents
 		Renderer.PlaybackRate = moving ? Math.Clamp( speed / Math.Max( 1f, cycle ), 0.5f, 2f ) : 1f;
 	}
 
-	/// <summary>Play a one-shot hit reaction.</summary>
-	public void Flinch()
+	/// <summary>Play a one-shot hit reaction: for the part of the body the hit's hitbox tags name, as Source does, else a small flinch.</summary>
+	public void Flinch( TagSet hit = null )
 	{
 		if ( oneShot ) return;
-		PlayActivity( false, "ACT_SMALL_FLINCH", "ACT_GESTURE_SMALL_FLINCH" );
+		string part = null;
+		if ( hit is not null )
+		{
+			string side = hit.Has( "left" ) ? "LEFT" : "RIGHT";
+			part = hit.Has( "head" ) ? "HEAD" : hit.Has( "chest" ) ? "CHEST" : hit.Has( "stomach" ) ? "STOMACH"
+				: hit.Has( "arm" ) ? side + "ARM" : hit.Has( "leg" ) ? side + "LEG" : null;
+		}
+		if ( part is not null ) PlayActivity( false, $"ACT_FLINCH_{part}", "ACT_SMALL_FLINCH", "ACT_GESTURE_SMALL_FLINCH" );
+		else PlayActivity( false, "ACT_SMALL_FLINCH", "ACT_GESTURE_SMALL_FLINCH" );
 	}
 
 	void BaseCombatWeapon.IEvents.OnWeaponEvent( BaseCombatWeapon weapon, string name )

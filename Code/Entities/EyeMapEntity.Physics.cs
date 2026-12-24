@@ -10,6 +10,24 @@ public sealed partial class EyeMapEntity
 	bool thrusting;
 	int sequenceToken;
 
+	/// <summary>
+	/// The Black Crow ammo crate fills every reserve the toucher's guns draw on. False, and the crate stays, when
+	/// they are all full already.
+	/// </summary>
+	static bool RefillAmmo( GameObject who )
+	{
+		var inventory = who.GetComponentInChildren<BaseInventoryComponent>();
+		if ( !inventory.IsValid() ) return true;
+		bool gave = false;
+		foreach ( var type in inventory.GetComponentsInChildren<BaseCombatWeapon>( true ).Select( w => w.PrimaryAmmoType ).Where( t => t is not null ).Distinct() )
+		{
+			if ( inventory.GetAmmo( type ) >= type.MaxReserve ) continue;
+			inventory.SetAmmo( type, type.MaxReserve );
+			gave = true;
+		}
+		return gave;
+	}
+
 	void EnterVolume( GameObject obj )
 	{
 		var player = obj.GetComponent<PlayerController>();
@@ -32,7 +50,10 @@ public sealed partial class EyeMapEntity
 			case "info_artefact":
 				if ( !logic.artefacts.Add( obj ) ) return;
 				goto case "recovery_object";
-			case "recovery_object": case "item_ammo_balckcrow":
+			case "item_ammo_balckcrow":
+				if ( !RefillAmmo( obj ) ) return;
+				goto case "recovery_object";
+			case "recovery_object":
 				Emit( "OnPlayerTouch", obj );
 				logic.Notify( this, "pickup", Kind, obj );
 				disabled = true;
@@ -212,6 +233,9 @@ public sealed partial class EyeMapEntity
 			var d = destination.WorldPosition - WorldPosition;
 			float step = Time.Delta * Math.Max( 1, Keys.GetFloat( "speed", 300 ) );
 			WorldPosition += d.Normal * Math.Min( step, d.Length );
+			// Bank round to face along the path, as the game's interceptors do.
+			if ( d.WithZ( 0 ).Length > 1 )
+				WorldRotation = Rotation.Slerp( WorldRotation, Rotation.LookAt( d.WithZ( 0 ).Normal, Vector3.Up ), Math.Min( 1, Time.Delta * 2 ) );
 			if ( d.Length <= step ) destination = logic.Find( destination.Keys.Get( "target" ) ).FirstOrDefault();
 			return destination.IsValid();
 		}

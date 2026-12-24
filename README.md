@@ -68,6 +68,8 @@ Maps appear in the Sandbox map selector with the game's own menu pictures.
 | Soundscapes | `soundscapes/<name>.sndscape` | `Soundscape` |
 | Weapons | `entities/weapons/weapon_rotten.prefab` | Equippable weapon in a compatible inventory |
 | NPCs | `entities/npcs/npc_cop_s.prefab` | Armed combat NPC |
+| Ammo | `scripts/ammo/motra.ammo` | Reserve ammo type of a gun |
+| Items | `entities/items/ammo_motra.prefab`, `entities/items/item_medikit.prefab` | Ammo box and Medikit, picked up by walking into them |
 | Maps | `maps/<map>.bsp.scene` | A scene: open it in the editor or load it at runtime |
 | Maps without their story | `maps/<map>_scriptless.bsp.scene` | The same level with no NPCs, dialogue, cutscenes, missions or start-up scripts |
 | 3D skyboxes | `maps/<map>_skybox.bsp.scene` | The map's 3D skybox, which its `Skybox3D` renders (hidden from in-game lists) |
@@ -127,6 +129,23 @@ The controls follow E.Y.E.'s:
 - The Caw Hammer and Croon HS010 play their looping fire sounds while the trigger is held, ending with a tail.
 - Sights show their animated reticles (the models' autoplay layers).
 - Sprinting lowers the gun, and reloads and other view-model animations play their own sounds.
+- An empty magazine reloads by itself once the last shot is done, as in Source, and aiming or sprinting
+  gives way to the reload animation.
+
+**Ammo.** Each gun has a reserve of its own ammo type (`mount://eye/scripts/ammo/<gun>.ammo`), shown in the
+HUD. The BK13 pistols share one type, and the 444 Bear Killer shares one with its katana pair. E.Y.E. buys
+ammo per weapon in its shop, so the amounts are mount defaults sized like the Sandbox game's own guns: pistols
+come with three magazines (at least 36 rounds), automatics four (at most 300), shotguns three (at least 18)
+and the other rifles two (at least 10). A type holds twice that. Picking up a gun you already have adds its
+magazine to the reserve, ammo boxes in the spawn menu (`entities/items/ammo_<gun>.prefab`, the game's crate
+model wearing that gun's label) add two magazines, and the game's own ammo crate in maps refills every reserve. NPCs never run out.
+The spawn menu also has the Medikit, the game's injector, which heals 25 health (a mount default; in the game
+it's a weapon).
+
+**Hit groups.** NPC models keep their hitboxes, so bullets land on a head, chest, arm or leg and pass the
+hit group to the damage as a tag (`head`, `chest`, `stomach`, `arm`, `leg`, with `left` or `right`), which games
+such as Sandbox use for headshots. NPCs flinch where they're hit. The game's `sk_npc_*` hit group scales are
+all 1, so the mount adds no multiplier of its own.
 
 Check the [entity inventory](docs/ENTITIES.md) before relying on a particular class. The mount provides
 partial Source behavior. It does not supply a campaign, save system, economy or hacking. Map console commands
@@ -140,9 +159,8 @@ are ignored. Effects are approximations and some English localization keys have 
   also treats a map's lights as lamps and switches them off in daytime. With that system disabled, each map
   keeps its own fog and lights. Weather and time-of-day addons do the same. The mount's ambient probes still
   light a map dimly when its lights are off.
-- **No 444 Bear Killer mode change.** The game's second mode for it changes no damage, rate or bullets (see
-  [Weapons](#weapons)).
-- **Interceptors are missing.** The flying npc_interceptor needs flight the engine's ground NPCs don't have.
+- **Interceptors aren't in the spawn menu.** Map interceptors fly their routes and fire, but a spawnable
+  one would need flight the engine's ground NPCs don't have.
 - **Ragdolls or gore behave oddly.** Ragdoll and gore addons take over the mount's ragdolls. Try without them.
 
 ## Troubleshooting

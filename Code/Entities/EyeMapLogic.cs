@@ -36,11 +36,46 @@ public sealed partial class EyeMapLogic : Component
 		checkLights = 30;
 		if ( IsProxy ) return;
 		EnsureNavMesh();
+		SettleSpawnPoints();
 		var nodes = GetComponentsInChildren<EyeMapEntity>().ToArray();
 		foreach ( var node in nodes ) Register( node );
 		foreach ( var node in nodes ) if ( node.Kind == "point_template" ) node.PrepareTemplate();
 		foreach ( var node in nodes ) node.Begin();
 		foreach ( var node in nodes ) node.Connect();
+	}
+
+	/// <summary>
+	/// A few of the game's spawn points sit inside the floor (cm_sheep's by 31 units) or deep in a wall, where
+	/// Source's movement code nudges a stuck player free, and a few hang over a long drop (br_risingsun's at the
+	/// edge of its island, nearly 2,000 units up). A spawn whose standing room is blocked moves up onto the floor
+	/// within 64 units above it. One with no room there, or with no floor within 1,024 units below, is removed, as
+	/// long as the map keeps other spawns.
+	/// </summary>
+	void SettleSpawnPoints()
+	{
+		// The player's standing box, two units narrower than Source's 32 so that grazing a wall isn't a block.
+		var hull = BBox.FromPositionAndSize( Vector3.Up * 36, new Vector3( 30, 30, 72 ) );
+		SceneTraceResult Stand( Vector3 from, Vector3 to ) =>
+			Scene.Trace.Box( hull, from, to ).WithoutTags( "trigger", "player", "playerclip", "npc" ).Run();
+		bool Settle( SpawnPoint spawn )
+		{
+			var origin = spawn.WorldPosition;
+			if ( Stand( origin + Vector3.Up, origin + Vector3.Up ).StartedSolid )
+			{
+				var drop = Stand( origin + Vector3.Up * 64, origin + Vector3.Up );
+				if ( drop.StartedSolid || Stand( drop.EndPosition + Vector3.Up, drop.EndPosition + Vector3.Up ).StartedSolid ) return false;
+				origin = drop.EndPosition;
+			}
+			var floor = Scene.Trace.Ray( origin + Vector3.Up * 8, origin + Vector3.Down * 1024 ).WithoutTags( "trigger", "player", "npc" ).Run();
+			if ( !floor.Hit ) return false;
+			spawn.WorldPosition = origin;
+			return true;
+		}
+
+		var spawns = GetComponentsInChildren<SpawnPoint>( true ).ToList();
+		var unusable = spawns.Where( s => !Settle( s ) ).ToList();
+		if ( unusable.Count < spawns.Count )
+			foreach ( var spawn in unusable ) spawn.Destroy();
 	}
 
 	/// <summary>

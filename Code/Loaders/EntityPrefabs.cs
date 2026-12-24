@@ -146,7 +146,12 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 
 			w.UsesAmmo = !melee;
 			w.ClipMaxSize = stats?.Clip ?? (script.ClipSize > 0 ? script.ClipSize : Math.Max( 1, handling.Clip ));
-			w.StartingAmmo = script.DefaultClip > 0 ? script.DefaultClip : w.ClipMaxSize;
+			// A finite reserve of the weapon's own ammo type (mount defaults, see AmmoTypes).
+			if ( !melee && weapon.PlayerUsable && AmmoTypes.StartingReserve( script ) is > 0 and var reserve )
+			{
+				w.PrimaryAmmoType = GameResource.Load<BaseAmmoResource>( MountPath( AmmoTypes.PathFor( script.ClassName ) ) );
+				w.StartingAmmo = reserve;
+			}
 			w.PrimaryDelay = stats?.Interval ?? handling.Delay;
 			w.PrimaryAutomatic = stats?.Automatic ?? handling.Automatic;
 			if ( stats is not null )
@@ -484,9 +489,20 @@ internal sealed class NpcPrefabLoader( NpcDefinition npc ) : EntityPrefabLoader
 				.GroupBy( s => s.Activity, StringComparer.OrdinalIgnoreCase )
 				.Select( g => $"{g.Key.ToUpperInvariant()}={string.Join( ",", g.Select( s => s.Name ) )}" ).ToList();
 
-			var collider = new GameObject( root, true, "collider" ).AddComponent<BoxCollider>();
+			// The hull keeps the NPC solid. With hitboxes, bullets go through it to them, which tell the hit where it
+			// landed: it's tagged "playercontroller", which the Sandbox game's guns shoot past, as on its own NPCs.
+			// Without hitboxes the hull is what gets shot.
+			var hullObject = new GameObject( root, true, "collider" );
+			var collider = hullObject.AddComponent<BoxCollider>();
 			collider.Center = hull.Center;
 			collider.Scale = hull.Size;
+			if ( mdl.Hitboxes.Count > 0 )
+			{
+				hullObject.Tags.Add( "playercontroller" );
+				var hitboxes = body.AddComponent<ModelHitboxes>();
+				hitboxes.Renderer = renderer;
+				hitboxes.Target = root;
+			}
 
 			// Creatures, and characters the FGD gives no weapon we have, fight with their own melee.
 			if ( self.WeaponChoices.Count == 0 && table.First( "ACT_MELEE_ATTACK1" ) is not null )

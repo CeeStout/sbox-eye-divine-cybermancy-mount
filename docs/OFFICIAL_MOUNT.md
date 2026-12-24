@@ -35,8 +35,11 @@ of s&box's official mounts. No pull request has been opened.
 2. **Thumbnails.** Official mounts ship a generated picture for every map. This mount uses the game's own menu
    pictures at runtime and ships only cc_point's (the game has none). Running
    `mount_generatethumbs eye` would produce pictures for all 120 map scenes (60 maps and their scriptless versions).
-3. **Gameplay scope.** Weapons, NPCs and map logic go beyond what the official Source mounts do. They could stay,
-   or the official version could keep only content (models, materials, sounds, maps).
+3. **Gameplay scope.** The official Source mount also builds gameplay prefabs (Half-Life 2's items, NPCs with
+   `ModelHitboxes`), and this mount follows the same engine conventions: finite reserves keyed by
+   `BaseAmmoResource`, ammo pickups on `BaseAmmoPickup`, hitboxes tagged by hit group, and prefabs tagged `npc`,
+   `weapon` and `item` for the Sandbox spawn menu. Its map logic (relationships, crews, scripted sequences) goes
+   further than the official mounts. All of it could stay, or the official version could keep only content.
 
 ## Before opening the pull request
 
@@ -54,12 +57,18 @@ of s&box's official mounts. No pull request has been opened.
 >
 > Adds a mount for E.Y.E.: Divine Cybermancy as its own project folder. It reads the user's installed copy and
 > converts in memory: models with skins, body groups, physics and animations; materials and textures; sounds,
-> sound scripts and soundscapes; the game's weapons and NPCs as prefabs; and its 60 maps as scenes, plus
-> versions without their story scripting. It ships no game content.
+> sound scripts and soundscapes; the game's weapons, NPCs, ammo types, ammo boxes and Medikit as prefabs; and its
+> 60 maps as scenes, plus versions without their story scripting. It ships no game content.
+>
+> Gameplay follows the engine's conventions: each gun has a finite reserve of its own ammo type sized like the
+> Sandbox game's guns, reloads by itself when its magazine runs dry, and NPCs take damage through hitboxes read
+> from their models (head, chest, stomach, limbs), with matching flinches.
 >
 > Verified on s&box 26.12.18 against the Steam release:
-> - all 120 map scenes load, with no missing materials beyond one the game itself references and lacks;
-> - the weapon grip test passes for all 25 weapons.
+> - all 60 maps build with no bad materials and no missing models; player spawns are lifted out of geometry or
+>   dropped when there's no floor below them, and NPCs settle onto the floor as Source places them;
+> - the weapon grip test passes for all 25 weapons, and the combat test (`docs/tests/Combat.cs`) and the map logic
+>   tests pass.
 >
 > Open questions: keep it as its own project or port it onto `SourceGameMount`, and whether to keep the gameplay
 > parts (weapons, NPCs, map logic).

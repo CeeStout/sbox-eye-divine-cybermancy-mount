@@ -46,6 +46,7 @@ internal static class EntityResources
 		mount.Skill = ReadSkill( content );
 
 		var weapons = new Dictionary<string, WeaponDefinition>( StringComparer.OrdinalIgnoreCase );
+		WeaponScript medkit = null;
 		foreach ( var (file, className) in WeaponFiles( content ) )
 		{
 			WeaponScript script;
@@ -58,6 +59,8 @@ internal static class EntityResources
 				mount.Report.Fail<object>( "weapon script", file, e.Message, null );
 				continue;
 			}
+			if ( script.AnimPrefix.Equals( "MedKit", StringComparison.OrdinalIgnoreCase ) && script.WorldModel is not null && HasModel( content, script.WorldModel ) )
+				medkit = script;
 			if ( NotWeapons.Contains( script.AnimPrefix ) || script.WorldModel is null || !HasModel( content, script.WorldModel ) )
 			{
 				Count( "weapon scripts skipped" );
@@ -79,6 +82,25 @@ internal static class EntityResources
 				context.Add( ResourceType.PrefabFile, weapon.ViewModelPrefabPath, new WeaponPartLoader( weapon, viewModel: true ) { Flags = ResourceFlags.DeveloperOnly } );
 			context.Add( ResourceType.PrefabFile, weapon.WorldModelPrefabPath, new WeaponPartLoader( weapon, viewModel: false ) { Flags = ResourceFlags.DeveloperOnly } );
 			Count( weapon.PlayerUsable ? "weapons" : "npc weapons" );
+		}
+		// Reserve ammo for the guns players carry; NPCs hold an endless reserve (the engine's BaseNpcInventory).
+		foreach ( var ammo in AmmoTypes.Build( weapons.Values.Where( w => w.PlayerUsable ) ).Values )
+		{
+			context.Add( ResourceType.GameResource, ammo.Path, new AmmoLoader( ammo ) );
+			Count( "ammo types" );
+			if ( !HasModel( content, AmmoPickupLoader.BoxModel ) ) continue;
+			var pickup = new AmmoPickupLoader( ammo );
+			pickup.Tags.Add( "item" );
+			context.Add( ResourceType.PrefabFile, ammo.PickupPath, pickup );
+			Count( "ammo pickups" );
+		}
+		// The medkit is a weapon in the game; here it's a health pickup.
+		if ( medkit is not null )
+		{
+			var loader = new MedikitPrefabLoader( medkit.WorldModel, medkit.Sound( "special2" ) );
+			loader.Tags.Add( "item" );
+			context.Add( ResourceType.PrefabFile, MedikitPrefabLoader.PrefabPath, loader );
+			Count( "health pickups" );
 		}
 
 		if ( mount.Fgd is null ) return;

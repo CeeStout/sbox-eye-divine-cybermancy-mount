@@ -2,6 +2,7 @@ using System;
 using System.Text;
 using EyeMount.Entities;
 using EyeMount.Formats.Bsp;
+using EyeMount.Formats.Mdl;
 
 using EyeMount.Formats.Scripts;
 using EyeMount.Formats.KeyValues;
@@ -103,6 +104,10 @@ internal sealed partial class MapLoader
 			renderer.UseAnimGraph = false;
 			if ( model.AnimationCount > 0 ) renderer.Sequence.Name = model.AnimationNames.FirstOrDefault();
 			if ( model.Physics is not null && kind.StartsWith( "npc_" ) ) go.Components.Create<ModelCollider>().Model = model;
+			// The Black Crow crate shows the box's blackcrow label (the crate entity names no skin).
+			if ( kind == "item_ammo_balckcrow" && Host.Content.Read( path ) is { } bytes
+				&& AmmoPickupLoader.Skin( MdlFile.Read( bytes ), "blackcrow" ) is { } skin )
+				renderer.MaterialGroup = skin;
 		}
 		if ( kind is "npc_turret_floor" or "npc_turretdown" or "npc_interceptor" or "npc_bullseye" )
 		{
