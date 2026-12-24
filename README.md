@@ -13,8 +13,8 @@ of [E.Y.E.: Divine Cybermancy](https://store.steampowered.com/app/91700/) in s&b
 | Paths | `mount://eye/<original path>`, e.g. `mount://eye/models/eye/culterm.mdl.vmdl` |
 
 No game files are included in this repository. The mount reads your local installation when you enable it,
-converts each asset in memory the first time it's used, and never writes to the game folder. The only images
-here are two map thumbnails (see [Legal](#legal)).
+converts each asset in memory the first time it's used, and never writes to the game folder. The only image
+here is one map thumbnail (see [Legal](#legal)).
 
 The 161 map entity classes and how far each is supported are listed in [docs/ENTITIES.md](docs/ENTITIES.md).
 
@@ -184,7 +184,7 @@ The mount only works with a legitimately installed copy of the game. It doesn't 
 redistribute or modify any game files, and it doesn't bypass Steam ownership or DRM. Don't publish game
 content converted with it. Content stays in your game install and is converted in memory on your machine.
 
-The exception is `Mounts/eye/thumbs/maps/`: map selector pictures for cc_point, the one map the game ships
+The exception is `Mounts/eye/thumbs/maps/`: a map selector picture for cc_point, the one map the game ships
 no menu picture for, taken with s&box's own `mount_generatethumb` tool in the layout official mounts use.
 Every other map's picture is the game's own, read from your install.
 
