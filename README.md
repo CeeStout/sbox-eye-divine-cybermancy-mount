@@ -68,6 +68,7 @@ Maps appear in the Sandbox map selector with the game's own menu pictures.
 | Soundscapes | `soundscapes/<name>.sndscape` | `Soundscape` |
 | Weapons | `entities/weapons/weapon_rotten.prefab` | Equippable weapon in a compatible inventory |
 | NPCs | `entities/npcs/npc_cop_s.prefab` | Armed combat NPC |
+| Interceptor | `entities/npcs/npc_interceptor.prefab` | Flying gunship that hunts the nearest player |
 | Ammo | `scripts/ammo/motra.ammo` | Reserve ammo type of a gun |
 | Items | `entities/items/ammo_motra.prefab`, `entities/items/item_medikit.prefab` | Ammo box and Medikit, picked up by walking into them |
 | Maps | `maps/<map>.bsp.scene` | A scene: open it in the editor or load it at runtime |
@@ -159,8 +160,6 @@ are ignored. Effects are approximations and some English localization keys have 
   also treats a map's lights as lamps and switches them off in daytime. With that system disabled, each map
   keeps its own fog and lights. Weather and time-of-day addons do the same. The mount's ambient probes still
   light a map dimly when its lights are off.
-- **Interceptors aren't in the spawn menu.** Map interceptors fly their routes and fire, but a spawnable
-  one would need flight the engine's ground NPCs don't have.
 - **Ragdolls or gore behave oddly.** Ragdoll and gore addons take over the mount's ragdolls. Try without them.
 
 ## Troubleshooting

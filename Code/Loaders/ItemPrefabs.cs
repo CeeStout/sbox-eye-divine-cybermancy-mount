@@ -61,6 +61,7 @@ internal sealed class AmmoPickupLoader( AmmoDefinition ammo ) : EntityPrefabLoad
 			if ( Host.Content.Read( BoxModel ) is { } bytes && Skin( Formats.Mdl.MdlFile.Read( bytes ), ammo.Id ) is { } skin )
 				renderer.MaterialGroup = skin;
 			var bounds = model.Bounds;
+			AddThumbnailCamera( root, ModelLoader.DrawnPoints( Host, BoxModel ) ?? bounds.Corners );
 			var collider = root.AddComponent<BoxCollider>();
 			collider.Center = bounds.Center;
 			collider.Scale = bounds.Size;
@@ -106,6 +107,7 @@ internal sealed class MedikitPrefabLoader( string model, string sound ) : Entity
 			root.Tags.Add( "prop", "removable" );
 			root.AddComponent<ModelRenderer>().Model = mesh;
 			var bounds = mesh.Bounds;
+			AddThumbnailCamera( root, ModelLoader.DrawnPoints( Host, model ) ?? bounds.Corners );
 			var collider = root.AddComponent<BoxCollider>();
 			collider.Center = bounds.Center;
 			collider.Scale = bounds.Size;

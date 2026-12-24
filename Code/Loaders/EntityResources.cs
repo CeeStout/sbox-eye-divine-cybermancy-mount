@@ -108,10 +108,18 @@ internal static class EntityResources
 		foreach ( var entity in mount.Fgd.Classes.Values )
 		{
 			if ( !entity.Kind.Equals( "NPCClass", StringComparison.OrdinalIgnoreCase ) || !entity.Name.StartsWith( "npc_", StringComparison.OrdinalIgnoreCase ) ) continue;
-			// Flying vehicles (the interceptor) need movement the engine's ground NPCs don't have.
-			if ( mount.Fgd.Lineage( entity ).Any( c => c.Name.Equals( "BaseHelicopter", StringComparison.OrdinalIgnoreCase ) ) ) continue;
 			var model = NpcModel( mount.Fgd, entity, content );
 			if ( model is null ) continue;
+			// The interceptor flies, which the engine's ground NPCs can't: it gets its own prefab and component.
+			if ( mount.Fgd.Lineage( entity ).Any( c => c.Name.Equals( "BaseHelicopter", StringComparison.OrdinalIgnoreCase ) ) )
+			{
+				if ( !entity.Name.Equals( InterceptorPrefabLoader.ClassName, StringComparison.OrdinalIgnoreCase ) ) continue;
+				var flier = new InterceptorPrefabLoader( NpcTitle( entity ), model );
+				flier.Tags.Add( "npc" );
+				context.Add( ResourceType.PrefabFile, InterceptorPrefabLoader.PrefabPath, flier );
+				Count( "npcs" );
+				continue;
+			}
 
 			var shortName = ShortName( entity.Name );
 			var crew = Crew( shortName );

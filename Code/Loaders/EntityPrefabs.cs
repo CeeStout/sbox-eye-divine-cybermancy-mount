@@ -84,6 +84,41 @@ internal abstract class EntityPrefabLoader : ResourceLoader<EyeGameMount>
 		return renderer;
 	}
 
+	/// <summary>
+	/// Frames the spawn menu icon on the model alone (its drawn <paramref name="points"/>, see
+	/// <see cref="ModelLoader.DrawnPoints"/>), from the angle a mounted prefab's icon is drawn at by default. Fitting
+	/// the whole prefab would take in its colliders (an NPC's hull, a pickup's trigger) and leave the model small;
+	/// fitting the points rather than their box keeps a long gun seen end-on from sitting small in empty space.
+	/// </summary>
+	protected static void AddThumbnailCamera( GameObject root, IEnumerable<Vector3> points )
+	{
+		const float FieldOfView = 25f;
+		const float Padding = 0.1f;
+		var rotation = Rotation.From( 20, 225, 0 );
+		var min = new Vector3( float.MaxValue );
+		var max = new Vector3( float.MinValue );
+		foreach ( var point in points )
+		{
+			var local = rotation.Inverse * point;
+			min = Vector3.Min( min, local );
+			max = Vector3.Max( max, local );
+		}
+		if ( min.x > max.x ) return;
+
+		// In the camera's space x is depth, y and z across the frame. The nearest point sits at the fitted distance.
+		var centre = rotation * ((min + max) * 0.5f);
+		var size = (max - min) * 0.5f;
+		float distance = MathF.Max( size.y, size.z ) * (1f + Padding) / MathF.Tan( FieldOfView.DegreeToRadian() * 0.5f ) + size.x;
+
+		// Not EditorOnly: that's stripped when the prefab loads into its cache scene, which isn't an editor scene.
+		var thumbnail = new GameObject( root, true, "thumbnail" )
+		{
+			LocalRotation = rotation,
+			LocalPosition = centre - rotation.Forward * distance
+		};
+		thumbnail.AddComponent<ThumbnailCamera>().FieldOfView = FieldOfView;
+	}
+
 	protected static List<string> Names( IEnumerable<SequenceInfo> sequences ) => sequences.Select( s => s.Name ).Distinct( StringComparer.OrdinalIgnoreCase ).ToList();
 }
 
@@ -117,7 +152,10 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 		// E.Y.E.'s own clip, rate, spread, damage and kick, read from its weapon code; the handling defaults fill the rest.
 		var stats = handling == WeaponHandling.Melee ? null : WeaponStats.Find( script.ClassName );
 		var worldMdl = MdlFile.Read( Host.Content.Read( script.WorldModel ) );
-		var bind = worldMdl.BindPose();
+		// The bind pose as the model loader builds it (the default sequence's first frame, see MdlFile.DrawnPose),
+		// so the hand offset and barrel line up with the drawn mesh.
+		var worldAni = worldMdl.AnimBlocks.Count == 0 ? null : Host.Content.Read( worldMdl.AnimBlockName ?? script.WorldModel[..^4] + ".ani" );
+		var bind = worldMdl.DrawnPose( worldAni ) ?? worldMdl.BindPose();
 
 		var builder = new PrefabBuilder()
 			.WithName( Path )
@@ -236,6 +274,7 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 			var pickup = new GameObject( root, true, "pickup" );
 			AddRenderer( pickup, worldModel );
 			w.PickupModel = pickup;
+			AddThumbnailCamera( root, ModelLoader.DrawnPoints( Host, script.WorldModel ) ?? worldModel.Bounds.Corners );
 			if ( worldModel.Physics is { Parts.Count: > 0 } )
 			{
 				var collider = root.AddComponent<ModelCollider>();
@@ -449,6 +488,7 @@ internal sealed class NpcPrefabLoader( NpcDefinition npc ) : EntityPrefabLoader
 			renderer.CreateBoneObjects = true;
 			renderer.Sequence.Name = table.First( "ACT_IDLE" ).Name;
 			renderer.Sequence.Looping = true;
+			AddThumbnailCamera( root, ModelLoader.DrawnPoints( Host, npc.Model, renderer.Sequence.Name ) ?? model.Bounds.Corners );
 
 			var self = root.AddComponent<EyeNpc>();
 			self.DisplayName = npc.Title;

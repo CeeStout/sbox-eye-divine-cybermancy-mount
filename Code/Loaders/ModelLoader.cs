@@ -66,11 +66,20 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 		vtx ??= new();
 
 		var builder = Model.Builder.WithName( Path );
+		// Drawn without a sequence, a model should look the way the game draws it: in the first frame of its
+		// default sequence (see MdlFile.DrawnPose). That pose becomes the bind pose, with the vertices skinned
+		// into it. Animated, the model looks the same either way.
 		var bind = mdl.BindPose();
+		if ( vertices is not null && mdl.DrawnPose( AnimationBlocks( mdl ) ) is { } drawn )
+		{
+			vertices = Skinned( vertices, bind, drawn );
+			bind = drawn;
+		}
 
 		// Skeleton. When a model has meshes, the builder takes bone transforms in model space (they are the
 		// skinning bind pose); a skeleton without meshes takes them relative to the parent bone.
 		bool modelSpaceBones = vertices is not null;
+		var boneBounds = modelSpaceBones ? BoneBounds( vertices, bind ) : null;
 		var boneNames = new string[mdl.Bones.Count];
 		for ( int i = 0; i < mdl.Bones.Count; i++ )
 		{
@@ -79,7 +88,8 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 			bool hasParent = bone.Parent >= 0 && bone.Parent < i;
 			var parent = hasParent ? boneNames[bone.Parent] : null;
 			var transform = modelSpaceBones || !hasParent ? bind[i] : new Transform( bone.Position, bone.Rotation );
-			builder.AddBone( boneNames[i], transform.Position, transform.Rotation, parent );
+			if ( boneBounds?[i] is { } box ) builder.AddBone( boneNames[i], transform.Position, transform.Rotation, box, parent );
+			else builder.AddBone( boneNames[i], transform.Position, transform.Rotation, parent );
 		}
 
 		// Materials and skins
@@ -145,7 +155,7 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 		AddHitboxes( builder, mdl, boneNames );
 
 		// Collision and ragdoll
-		AddPhysics( builder, mdl, bind, boneNames );
+		AddPhysics( builder, mdl, bind, boneNames, anyMesh ? bounds : null );
 
 		// Animation
 		ModelAnimations.Add( Host, builder, file, mdl, boneNames );
@@ -229,6 +239,117 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 		return families;
 	}
 
+	byte[] AnimationBlocks( MdlFile mdl ) => AnimationBlocks( Host, file, mdl );
+
+	static byte[] AnimationBlocks( EyeGameMount mount, string file, MdlFile mdl ) =>
+		mdl.AnimBlocks.Count == 0 ? null : mount.Content.Read( mdl.AnimBlockName ?? file[..^4] + ".ani" ) ?? mount.Content.Read( file[..^4] + ".ani" );
+
+	/// <summary>
+	/// A model's drawn vertices in the first frame of <paramref name="sequence"/>, or of its default sequence when
+	/// that's null (the pose it's drawn in, see <see cref="MdlFile.DrawnPose"/>); null when they can't be worked
+	/// out. A prefab's spawn menu icon is framed on them: an NPC's idle can fold it well inside its bind pose's box,
+	/// and a .vvd can hold vertices no triangle uses, which stretch the mesh bounds.
+	/// </summary>
+	internal static List<Vector3> DrawnPoints( EyeGameMount mount, string file, string sequence = null )
+	{
+		try
+		{
+			if ( mount.Content.Read( file ) is not { } bytes ) return null;
+			var mdl = MdlFile.Read( bytes );
+			if ( mdl.BodyParts.Count == 0 || mount.Content.Read( file[..^4] + ".vvd" ) is not { } vvd ) return null;
+			if ( (mount.Content.Read( file[..^4] + ".dx90.vtx" ) ?? mount.Content.Read( file[..^4] + ".vtx" )) is not { } vtxBytes ) return null;
+			var pose = sequence is null ? mdl.DrawnPose( AnimationBlocks( mount, file, mdl ) ) ?? mdl.BindPose() : ModelAnimations.FirstFrame( mount, file, mdl, sequence );
+			if ( pose is null ) return null;
+			var vertices = Skinned( VvdFile.Read( vvd, mdl.Checksum ), mdl.BindPose(), pose );
+			var vtx = VtxFile.Read( vtxBytes, mdl.Checksum );
+
+			// Only the vertices the triangles use: a .vvd can hold others that are never drawn.
+			var used = new bool[vertices.Length];
+			var points = new List<Vector3>();
+			for ( int bp = 0; bp < mdl.BodyParts.Count && bp < vtx.Count; bp++ )
+				for ( int m = 0; m < mdl.BodyParts[bp].Models.Count && m < vtx[bp].Count; m++ )
+				{
+					var subModel = mdl.BodyParts[bp].Models[m];
+					for ( int k = 0; k < subModel.Meshes.Count && k < vtx[bp][m].Count; k++ )
+					{
+						int first = subModel.VertexIndex + subModel.Meshes[k].VertexOffset;
+						foreach ( var index in vtx[bp][m][k] )
+						{
+							int i = first + index;
+							if ( (uint)i >= (uint)vertices.Length || used[i] ) continue;
+							used[i] = true;
+							points.Add( vertices[i].Position );
+						}
+					}
+				}
+			return points.Count > 0 ? points : null;
+		}
+		catch ( Exception )
+		{
+			return null;
+		}
+	}
+
+	/// <summary>
+	/// Each bone's render bounds in its own space: the box around the vertices it moves. An animated model's bounds
+	/// are the union of its bones' boxes, and a bone without one counts as a point, so without these a long gun's
+	/// bounds were the few inches between its bones: the spawn menu framed it by its collision instead, and the
+	/// renderer could cull it while its barrel was still in view.
+	/// </summary>
+	static BBox?[] BoneBounds( StudioVertex[] vertices, Transform[] bind )
+	{
+		var result = new BBox?[bind.Length];
+		foreach ( var v in vertices )
+		{
+			int n = Math.Clamp( (int)v.BoneCount, 1, 3 );
+			for ( int k = 0; k < n; k++ )
+			{
+				int bone = k == 0 ? v.Bone0 : k == 1 ? v.Bone1 : v.Bone2;
+				float weight = n == 1 ? 1 : k == 0 ? v.Weight0 : k == 1 ? v.Weight1 : v.Weight2;
+				if ( weight <= 0 || bone >= bind.Length ) continue;
+				var local = bind[bone].PointToLocal( v.Position );
+				result[bone] = result[bone] is { } box ? box.AddPoint( local ) : new BBox( local, local );
+			}
+		}
+		return result;
+	}
+
+	/// <summary>Vertices skinned from the bind pose <paramref name="from"/> to the pose <paramref name="to"/>, by their bone weights.</summary>
+	static StudioVertex[] Skinned( StudioVertex[] source, Transform[] from, Transform[] to )
+	{
+		var result = new StudioVertex[source.Length];
+		for ( int i = 0; i < source.Length; i++ )
+		{
+			var v = source[i];
+			int n = Math.Clamp( (int)v.BoneCount, 1, 3 );
+			Vector3 position = default, normal = default, tangent = default;
+			float total = 0;
+			var tangent3 = new Vector3( v.Tangent.x, v.Tangent.y, v.Tangent.z );
+			for ( int k = 0; k < n; k++ )
+			{
+				int bone = k == 0 ? v.Bone0 : k == 1 ? v.Bone1 : v.Bone2;
+				float weight = n == 1 ? 1 : k == 0 ? v.Weight0 : k == 1 ? v.Weight1 : v.Weight2;
+				if ( weight <= 0 || bone >= from.Length || bone >= to.Length ) continue;
+				var local = from[bone];
+				var posed = to[bone];
+				position += posed.PointToWorld( local.PointToLocal( v.Position ) ) * weight;
+				var turn = posed.Rotation * local.Rotation.Inverse;
+				normal += turn * v.Normal * weight;
+				tangent += turn * tangent3 * weight;
+				total += weight;
+			}
+			if ( total > 0 )
+			{
+				v.Position = position / total;
+				v.Normal = normal.Normal;
+				tangent = tangent.Normal;
+				v.Tangent = new Vector4( tangent.x, tangent.y, tangent.z, v.Tangent.w );
+			}
+			result[i] = v;
+		}
+		return result;
+	}
+
 	static Mesh BuildMesh( StudioVertex[] source, int first, int count, int[] indices, Material material, out BBox bounds )
 	{
 		bounds = default;
@@ -286,7 +407,68 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 		return new Color32( (byte)b0, (byte)b1, (byte)b2, 0 );
 	}
 
-	void AddPhysics( ModelBuilder builder, MdlFile mdl, Transform[] bind, string[] boneNames )
+	/// <summary>
+	/// A single collision solid's hulls in model space. studiomdl writes a single solid in model space as the
+	/// game draws the model (see <see cref="MdlFile.DrawnPose"/>), not in the space of the bone it names,
+	/// for all but a few models; those few are in their bone's space. Both readings are tried and the one that
+	/// fits the mesh is kept. Before this, a solid naming no bone took the root bone's bind pose, which put the
+	/// collision of 133 models (every weapon lying in the world among them) a quarter turn off.
+	/// </summary>
+	static List<List<Vector3>> PlaceSolid( PhySolid solid, MdlFile mdl, Transform[] bind, BBox? meshBounds )
+	{
+		var points = solid.Hulls.Select( h => h.Points ).ToList();
+		if ( bind.Length == 0 ) return points.Select( h => h.ToList() ).ToList();
+		int bone = 0;
+		for ( int i = 0; i < mdl.Bones.Count; i++ )
+			if ( mdl.Bones[i].Name.Equals( solid.BoneName, StringComparison.OrdinalIgnoreCase ) ) { bone = i; break; }
+
+		var readings = new List<Func<Vector3, Vector3>> { p => p, p => bind[bone].PointToWorld( p ) };
+		if ( meshBounds is { } mesh )
+			readings = readings.OrderBy( place => Misfit( BBox.FromPoints( points.SelectMany( h => h ).Select( place ) ), mesh ) ).ToList();
+		var best = readings[0];
+		return points.Select( h => h.Select( best ).ToList() ).ToList();
+
+		static float Misfit( BBox shape, BBox mesh ) => (shape.Mins - mesh.Mins).Abs().Length + (shape.Maxs - mesh.Maxs).Abs().Length;
+	}
+
+	/// <summary>
+	/// Whether collision from a .phy whose checksum is stale still fits the model, scaling it into place when it
+	/// was built before the model was rescaled. E.Y.E.'s signs (models/pubs/pancarte_*) were recompiled after
+	/// their collision with the same shape, so they fit as they are; crushed_wall_01_decal's collision is a
+	/// uniform 4/3 of the model and is scaled down. A shape that fits neither way is refused. The model's
+	/// box is its mesh's bounds when it has meshes (w_deusmiss's header hull is turned a quarter round).
+	/// </summary>
+	static bool FitStaleCollision( List<List<Vector3>> hulls, BBox model )
+	{
+		var points = hulls.SelectMany( h => h ).ToList();
+		if ( points.Count == 0 || model.Size.Length <= 0 ) return false;
+		var shape = BBox.FromPoints( points );
+		float slack = Math.Max( 4, model.Size.Length * 0.03f );
+		if ( Contains( model, shape, slack ) ) return true;
+
+		// The same shape at another scale: every axis off by one factor, centred on the model.
+		var ratio = new Vector3( Ratio( model.Size.x, shape.Size.x ), Ratio( model.Size.y, shape.Size.y ), Ratio( model.Size.z, shape.Size.z ) );
+		var factors = new[] { ratio.x, ratio.y, ratio.z }.Where( f => f > 0 ).ToList();
+		if ( factors.Count < 2 ) return false;
+		float scale = factors.Average();
+		if ( factors.Any( f => Math.Abs( f - scale ) > scale * 0.03f ) || Math.Abs( scale - 1 ) < 0.03f ) return false;
+		var scaled = BBox.FromPoints( points.Select( p => p * scale ) );
+		if ( !Contains( model, scaled, slack ) ) return false;
+		foreach ( var hull in hulls )
+			for ( int i = 0; i < hull.Count; i++ ) hull[i] *= scale;
+		return true;
+
+		// Axes thinner than a few units (a sign's face) say nothing about scale.
+		static float Ratio( float model, float shape ) => model > 8 && shape > 8 ? model / shape : 0;
+		static bool Contains( BBox outer, BBox inner, float slack ) =>
+			inner.Mins.x >= outer.Mins.x - slack && inner.Mins.y >= outer.Mins.y - slack && inner.Mins.z >= outer.Mins.z - slack &&
+			inner.Maxs.x <= outer.Maxs.x + slack && inner.Maxs.y <= outer.Maxs.y + slack && inner.Maxs.z <= outer.Maxs.z + slack;
+	}
+
+	/// <summary>Whether a hull has more than the 128 edges the physics takes unsimplified (a closed hull of n points has up to 3n - 6).</summary>
+	static bool TooBig( List<Vector3> points ) => 3 * points.Count - 6 > 128;
+
+	void AddPhysics( ModelBuilder builder, MdlFile mdl, Transform[] bind, string[] boneNames, BBox? meshBounds )
 	{
 		var bytes = Host.Content.Read( Sibling( ".phy" ) );
 		if ( bytes is null ) return;
@@ -310,19 +492,42 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 		var surface = phy.Solids.Select( s => s.SurfaceProp ).FirstOrDefault( s => !string.IsNullOrEmpty( s ) ) ?? mdl.SurfaceProp;
 		if ( !string.IsNullOrEmpty( surface ) && Surface.FindByName( surface ) is not null ) builder.WithSurface( surface );
 
-		// A single solid is the model's collision. Its points are in the space of the bone it names.
+		// A single solid is the model's collision, placed to fit the mesh as it's drawn without a sequence.
 		if ( phy.Solids.Count == 1 )
 		{
 			var solid = phy.Solids[0];
-			var xf = bind.Length > 0 ? bind[BoneIndex( solid.BoneName )] : Transform.Zero;
-			foreach ( var hull in solid.Hulls )
-				builder.AddCollisionHull( hull.Points.Select( p => xf.PointToWorld( p ) ).ToList() );
-			if ( mdl.Mass > 0 ) builder.WithMass( mdl.Mass );
+			var hulls = PlaceSolid( solid, mdl, bind, meshBounds );
+			if ( !phy.ChecksumMatches && !FitStaleCollision( hulls, meshBounds ?? mdl.Hull ) )
+			{
+				Host.Report.Fail<object>( "collision", Sibling( ".phy" ), "PHY checksum doesn't match the MDL and its shape doesn't fit the model", null );
+				return;
+			}
+			// The model's plain collision hulls go to the physics unsimplified, and one past 128 edges is dropped
+			// (carno_head, haker and the rest had no collision at all). Such a model gets a single body instead,
+			// whose hulls the engine's importer simplifies the way it does for its own models.
+			if ( hulls.Any( TooBig ) )
+			{
+				var body = builder.AddBody( mdl.Mass > 0 ? mdl.Mass : solid.Mass, Surface.FindByName( solid.SurfaceProp ?? surface ) );
+				foreach ( var hull in hulls )
+					body.AddHull( CollectionsMarshal.AsSpan( hull ), null, TooBig( hull ) ? new PhysicsBodyBuilder.HullSimplify { Method = PhysicsBodyBuilder.SimplifyMethod.IVR } : null );
+			}
+			else
+			{
+				foreach ( var hull in hulls )
+					builder.AddCollisionHull( hull );
+				if ( mdl.Mass > 0 ) builder.WithMass( mdl.Mass );
+			}
 			Host.Report.Success( "collision" );
 			return;
 		}
 
-		// Several solids: a ragdoll, one body per bone, joined by the constraints.
+		// Several solids: a ragdoll, one body per bone, joined by the constraints. A stale ragdoll can't be
+		// checked against the model the way one solid can, so it's left out.
+		if ( !phy.ChecksumMatches )
+		{
+			Host.Report.Fail<object>( "collision", Sibling( ".phy" ), "PHY checksum doesn't match the MDL", null );
+			return;
+		}
 		var bodyBones = new int[phy.Solids.Count];
 		for ( int s = 0; s < phy.Solids.Count; s++ )
 		{
@@ -336,7 +541,7 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 				var points = hull.Points.ToArray();
 				// Hulls past 128 edges are rejected unsimplified, which left heads without a shape. The engine's
 				// own importer simplifies those with IVR; do the same.
-				PhysicsBodyBuilder.HullSimplify? simplify = 3 * points.Length - 6 > 128
+				PhysicsBodyBuilder.HullSimplify? simplify = TooBig( hull.Points )
 					? new PhysicsBodyBuilder.HullSimplify { Method = PhysicsBodyBuilder.SimplifyMethod.IVR }
 					: null;
 				body.AddHull( points, null, simplify );

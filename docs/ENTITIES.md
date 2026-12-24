@@ -113,7 +113,7 @@ Regenerate the counts with [EntityInventory.cs](tests/EntityInventory.cs).
 | `filter_activator_name` | 22 | Map I/O |
 | `eye_shopping` | 21 | Host event - shop request |
 | `spawner_control` | 20 | Select numbered solo spawn group |
-| `npc_interceptor` | 18 | Model, flight along its path_track route (turning to face it) and ranged attack |
+| `npc_interceptor` | 18 | Model, flight along its path_track route (turning to face it) and ranged attack. Also a spawn-menu prefab (`EyeInterceptor`) that hunts the nearest player, circling and strafing it |
 | `func_door_rotating` | 18 | Motion or use; blocking with dmg, reversal, linked doors and forceclosed |
 | `env_ar2explosion` | 18 | Radial impulse, damage and flash |
 | `func_dustmotes` | 18 | Box particle approximation |

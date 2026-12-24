@@ -61,10 +61,9 @@ internal static class ModelAnimations
 			// A blend sequence is a grid of animations picked by pose parameters (aim yaw/pitch, move yaw).
 			// Its centre cell is the neutral one (aiming ahead, moving forward), so that's what the sequence
 			// plays; every cell is also added on its own as "name@column_row".
-			int width = Math.Max( 1, sequence.GroupWidth ), height = Math.Max( 1, sequence.GroupHeight );
-			bool grid = blends.Length == width * height;
-			int centre = grid ? (height / 2) * width + width / 2 : 0;
-			AddAnimation( mount, builder, source, ani, target, boneMap, sequence, sequence.Name, blends[centre], ref frameBudget );
+			int width = Math.Max( 1, sequence.GroupWidth );
+			bool grid = blends.Length == width * Math.Max( 1, sequence.GroupHeight );
+			AddAnimation( mount, builder, source, ani, target, boneMap, sequence, sequence.Name, blends[Centre( sequence )], ref frameBudget );
 			if ( blends.Length <= 1 ) continue;
 			for ( int i = 0; i < blends.Length; i++ )
 				cells.Add( (sequence, grid ? $"{sequence.Name}@{i % width}_{i / width}" : $"{sequence.Name}@{i}", blends[i]) );
@@ -74,6 +73,53 @@ internal static class ModelAnimations
 			if ( frameBudget <= 0 ) return;
 			if ( added.Add( name ) ) AddAnimation( mount, builder, source, ani, target, boneMap, sequence, name, animation, ref frameBudget );
 		}
+	}
+
+	/// <summary>The index into a sequence's animations of the one it plays: the centre of its blend grid.</summary>
+	static int Centre( MdlSequence sequence )
+	{
+		int width = Math.Max( 1, sequence.GroupWidth ), height = Math.Max( 1, sequence.GroupHeight );
+		return sequence.Animations.Length == width * height ? (height / 2) * width + width / 2 : 0;
+	}
+
+	/// <summary>
+	/// The model-space pose of a sequence's first frame, found the way <see cref="Add"/> finds sequences (the model's
+	/// own, then its $includemodel files'), or null when there's no such sequence or it's a delta.
+	/// </summary>
+	public static Transform[] FirstFrame( EyeGameMount mount, string file, MdlFile mdl, string sequenceName )
+	{
+		if ( mdl.Bones.Count == 0 || string.IsNullOrWhiteSpace( sequenceName ) ) return null;
+		var sources = new List<(string Path, bool Own)> { (file, true) };
+		sources.AddRange( mdl.IncludeModels.Select( x => (Content.GameContent.Normalize( x ), false) ) );
+		foreach ( var (path, own) in sources )
+		{
+			MdlFile source;
+			byte[] ani;
+			if ( own )
+			{
+				source = mdl;
+				ani = mdl.AnimBlocks.Count > 0 ? mount.Content.Read( mdl.AnimBlockName ?? file[..^4] + ".ani" ) ?? mount.Content.Read( file[..^4] + ".ani" ) : null;
+			}
+			else (source, ani) = mount.Animations.Get( path, mount.Content.Read );
+			var sequence = source?.Sequences.FirstOrDefault( s => s.Name.Equals( sequenceName, StringComparison.OrdinalIgnoreCase ) );
+			if ( sequence is null || sequence.Animations.Length == 0 ) continue;
+			int index = sequence.Animations[Centre( sequence )];
+			if ( index < 0 || index >= source.Animations.Count || (source.Animations[index].Flags & MdlFile.StudioDelta) != 0 ) return null;
+			Transform[] frame;
+			try { frame = AnimationDecoder.Decode( source, source.Animations[index], ani )[0]; }
+			catch ( Exception ) { return null; }
+
+			var pose = new Transform[mdl.Bones.Count];
+			for ( int b = 0; b < pose.Length; b++ )
+			{
+				var bone = mdl.Bones[b];
+				int from = own ? b : source.Bones.FindIndex( x => x.Name.Equals( bone.Name, StringComparison.OrdinalIgnoreCase ) );
+				var local = from >= 0 && from < frame.Length ? frame[from] : new Transform( bone.Position, bone.Rotation );
+				pose[b] = bone.Parent >= 0 && bone.Parent < b ? pose[bone.Parent].ToWorld( local ) : local;
+			}
+			return pose;
+		}
+		return null;
 	}
 
 	static void AddAnimation( EyeGameMount mount, ModelBuilder builder, MdlFile source, byte[] ani, MdlFile target, int[] boneMap,

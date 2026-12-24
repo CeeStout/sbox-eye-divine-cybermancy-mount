@@ -71,8 +71,18 @@ as fallbacks.
 ### Models
 - **Bones are added to `ModelBuilder` in model space** whenever the model has meshes: those transforms are
   the skinning bind pose. A mesh-less skeleton (animation library) takes parent-local transforms.
+- **The bind pose is the default sequence's first frame** (`MdlFile.DrawnPose`), with the vertices skinned
+  into it. Source always draws a model playing a sequence; s&box draws the bind pose when nothing plays.
+  studiomdl turns models compiled without `$staticprop` a quarter round in their animations instead of in
+  their vertices (a car's idle holds the root at yaw 90 over a bind of yaw 0), so in their file bind pose
+  props, pickups and crates faced 90° away from the game and from their own collision; parked cars stood
+  nose-in to the curb. Animated models look the same either way. The weapon grip reads the same pose.
   Animation frames (`AnimationBuilder.AddFrame`) are **parent-local**. Mixing these up gives a correct
   reference pose with exploding animations.
+- **Each bone gets render bounds**: the box, in the bone's space, around the vertices it moves. An animated
+  model's bounds are the union of its bones' boxes, and a bone added without one is a point, so a gun's bounds
+  were the few inches between its bones (w_bosco: 8 of its 51 units). Its spawn menu icon was framed by its
+  collision instead, and the renderer could cull it with its barrel still in view.
 - Animations: RLE-compressed rotations/positions, sectioned animations (Source's rule that the last frame
   is stored as its own section) and delta animations. Quaternions are kept in the same hemisphere as the
   previous frame because the engine blends component-wise. One-frame sequences get a second identical frame.
@@ -81,6 +91,16 @@ as fallbacks.
   `has_children_flag` bits of a compact ledge) are the ledge tree's broad-phase hulls around the pieces below;
   adding them filled concave props in (821 of E.Y.E.'s 1,497 collision models have them: arches, corridors,
   door frames), so they're skipped.
+- A single solid is in model space as the game draws the model, except for a few in their bone's space;
+  `ModelLoader.PlaceSolid` keeps whichever reading fits the mesh. A solid naming no bone used to take the root
+  bone's bind pose, which turned the collision of 133 models (every weapon lying in the world among them).
+  A single solid with a hull past 128 edges goes in as one body whose big hulls are simplified with IVR; as
+  plain collision hulls they were dropped, leaving about 200 models (gibs, haker, limacue_egg) without collision.
+- A `.phy` whose checksum isn't the MDL's (the model was recompiled after its collision) is still used when its
+  shape fits the mesh: the 24 `models/pubs/pancarte_*` signs fit as they are, and `crushed_wall_01_decal`'s
+  collision is a uniform 4/3 of the model and is scaled down. A stale shape that fits neither way is refused.
+  Across the game's 1,498 collision models, 1,444 now fit their mesh; the rest are authored larger or smaller
+  than the prop (lamp sockets, cave roots, industrial_platforme02a), checked against the MDL's own hull.
 - Ragdoll constraints become ball joints with limits. Bodies no
   constraint joins get a collision exclusion: posed hulls overlap (arms at the hips) and otherwise wedge
   the ragdoll upright. Hulls over 44 points are simplified with IVR, as the engine's own importer does;
@@ -141,6 +161,8 @@ These cost time to discover. Check them again when the engine updates.
 | A weapon with no `PrimaryAmmoType` has a bottomless reserve (`int.MaxValue`, the HUD's 999+) | Guns get real ammo types |
 | `BaseCombatWeapon.AutoReload` reloads only from `DryFire`, on a trigger pull with an empty magazine | `EyeWeapon.ReloadWhenEmpty` |
 | A `UseHitboxes` trace returns whichever is closer, a collider or a hitbox; the NPC hull box is closer | `EyeWeapon.BulletTrace` looks past hulls |
+| A bone added to `ModelBuilder` without bounds is a zero-size box, and an animated model's bounds are its bones' boxes | `ModelLoader.BoneBounds` (see Models above) |
+| A prefab's icon is fitted to `GameObject.GetBounds()`, which takes in colliders and triggers; mount prefab icons are cached by path, so a better framing never reaches a cached icon | Spawnable prefabs carry a `ThumbnailCamera` framed on the drawn model (see Spawnable content); adding it also changes the cache key |
 
 ## Diagnostics
 
@@ -201,13 +223,18 @@ It contains `EYE/package.local.eye.dll`, `Install.bat`, `Uninstall.bat`, `tools/
 - Keep loaders lazy: nothing may read or convert game content during `Initialize` or `Mount` beyond the
   index and the small script files.
 - Report problems through `ConversionReport` (one warning per file), never by throwing out of a loader.
+- Format with the `.editorconfig` (the one Facepunch's mount projects use): `dotnet format whitespace
+  Code/eye.csproj --verify-no-changes` must pass. `Code/eye.csproj` is written by the editor.
 
 ## Spawnable content and map logic
 
 The mount registers prefabs from the local weapon manifest, scripts and modding FGD.
 `EntityResources` selects classes, `EntityPrefabs` builds their components lazily, and
 `EyeWeapon` and `EyeNpc` extend the engine combat classes. Both view and world parts use
-`EyeViewModel`. Only the view part belongs on the camera. Clip, rate, cone, pellets, damage
+`EyeViewModel`. Only the view part belongs on the camera. Each spawnable prefab has a `ThumbnailCamera` child
+(`EntityPrefabLoader.AddThumbnailCamera`) at the angle the Sandbox spawn menu draws mounted prefabs from, fitted
+to the model's drawn vertices in the pose its icon shows (`ModelLoader.DrawnPoints`: an NPC's idle, otherwise
+the default sequence), so every icon fills its frame the same way whatever its hull or trigger. Clip, rate, cone, pellets, damage
 and view kick come from `WeaponStats`, a table read from E.Y.E.'s weapon classes in `bin/server.dll`
 (damage ÷ 10, a mount scale). Sights, sprint poses, recoil sequences and animation-event sounds
 (`AE_CL_PLAYSOUND`, event 5004) come from the view model's sequences; zoom amounts are mount defaults.

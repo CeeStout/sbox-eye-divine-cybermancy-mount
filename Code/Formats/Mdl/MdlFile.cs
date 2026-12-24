@@ -305,6 +305,33 @@ public sealed partial class MdlFile
 	}
 
 	/// <summary>Every bone's model-space bind transform, from the local bone positions.</summary>
+	/// <summary>
+	/// The model-space pose of the default sequence's first frame (sequence 0, which Source draws a model playing
+	/// whenever nothing else plays), or null when it's the bind pose. studiomdl turns models compiled without
+	/// $staticprop in their animations rather than in their vertices (a car's idle holds the root at yaw 90 over
+	/// a bind of yaw 0), so drawn in its bind pose such a model faces away from how the game shows it, and from
+	/// its own collision. <paramref name="ani"/> is the external animation block file.
+	/// </summary>
+	public Transform[] DrawnPose( byte[] ani )
+	{
+		if ( Bones.Count == 0 || Sequences.Count == 0 || Sequences[0].Animations.Length == 0 ) return null;
+		int index = Sequences[0].Animations[0];
+		if ( index < 0 || index >= Animations.Count || (Animations[index].Flags & StudioDelta) != 0 ) return null;
+		Transform[] frame;
+		try { frame = AnimationDecoder.Decode( this, Animations[index], ani )[0]; }
+		catch ( Exception ) { return null; }
+		var bind = BindPose();
+		var pose = new Transform[Bones.Count];
+		bool moved = false;
+		for ( int i = 0; i < Bones.Count; i++ )
+		{
+			int parent = Bones[i].Parent;
+			pose[i] = parent >= 0 && parent < i ? pose[parent].ToWorld( frame[i] ) : frame[i];
+			moved |= pose[i].Position.Distance( bind[i].Position ) > 0.05f || Math.Abs( Rotation.Difference( pose[i].Rotation, bind[i].Rotation ).Angle() ) > 0.1f;
+		}
+		return moved ? pose : null;
+	}
+
 	public Transform[] BindPose()
 	{
 		var result = new Transform[Bones.Count];

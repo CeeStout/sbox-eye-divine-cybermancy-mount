@@ -20,6 +20,11 @@ public sealed class PhyFile
 
 	public List<PhySolid> Solids { get; } = [];
 	public List<PhyConstraint> Constraints { get; } = [];
+	/// <summary>
+	/// False when the file's checksum isn't the MDL's: the model was recompiled after its collision. The shapes
+	/// may still fit (most do; only the stamp is stale), so the caller decides whether to use them.
+	/// </summary>
+	public bool ChecksumMatches { get; private init; } = true;
 
 	public static PhyFile Read( byte[] bytes, int expectedChecksum )
 	{
@@ -28,9 +33,7 @@ public sealed class PhyFile
 		int headerSize = d.S32( 0 );
 		int solidCount = d.S32( 8 );
 		int checksum = d.S32( 12 );
-		if ( expectedChecksum != 0 && checksum != expectedChecksum ) throw new InvalidDataException( "PHY checksum doesn't match the MDL" );
-
-		var phy = new PhyFile();
+		var phy = new PhyFile { ChecksumMatches = expectedChecksum == 0 || checksum == expectedChecksum };
 		var hullsPerSolid = new List<List<PhyHull>>();
 		int offset = headerSize;
 		for ( int s = 0; s < solidCount; s++ )
