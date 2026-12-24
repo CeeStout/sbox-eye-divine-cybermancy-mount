@@ -270,8 +270,16 @@ internal static class EntityResources
 
 /// <summary>A sequence of a model or one of its $includemodel files, with the facts entity prefabs need.</summary>
 internal sealed record SequenceInfo( string Name, string Activity, float Duration, float MoveSpeed, bool Looping,
-	List<(float Cycle, string Sound)> Sounds = null )
+	List<(float Cycle, string Sound)> Sounds = null, List<(float Cycle, int Type, bool Offhand)> Casings = null )
 {
+	/// <summary>
+	/// The casings a sequence throws out: event 6001 (Source's EJECTBRASS1), whose option is the kind (0 pistol,
+	/// 1 rifle, 2 shotgun). The dual BK13's left gun has 5091 where its right one has 6001, taken to be the same.
+	/// </summary>
+	public static List<(float Cycle, int Type, bool Offhand)> CasingEvents( MdlSequence sequence ) =>
+		sequence.Events?.Where( e => e.Id is 6001 or 5091 )
+			.Select( e => (Math.Clamp( e.Cycle, 0, 1 ), int.TryParse( e.Options, out int type ) ? type : 0, e.Id == 5091) ).ToList() ?? [];
+
 	/// <summary>The sound script entries a sequence plays as it runs: AE_CL_PLAYSOUND, or the older event 5004, by name.</summary>
 	public static List<(float Cycle, string Sound)> SoundEvents( MdlSequence sequence ) =>
 		sequence.Events?.Where( e => e.Name?.Equals( "AE_CL_PLAYSOUND", StringComparison.OrdinalIgnoreCase ) == true || e.Id == 5004 )
@@ -346,7 +354,7 @@ internal static class SequenceTable
 				if ( string.IsNullOrWhiteSpace( sequence.Name ) || sequence.Animations.Length == 0 || !seen.Add( sequence.Name ) ) continue;
 				int anim = MdlFile.CentreAnimation( sequence );
 				result.Add( new SequenceInfo( sequence.Name, sequence.Activity ?? "", source.Duration( anim ), source.MoveSpeed( anim ),
-					(sequence.Flags & MdlFile.StudioLooping) != 0, SequenceInfo.SoundEvents( sequence ) ) );
+					(sequence.Flags & MdlFile.StudioLooping) != 0, SequenceInfo.SoundEvents( sequence ), SequenceInfo.CasingEvents( sequence ) ) );
 			}
 		}
 		Add( mdl );

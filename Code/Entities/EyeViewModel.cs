@@ -76,6 +76,7 @@ public sealed class EyeViewModel : BaseWeaponModel
 	[Property, Feature( "Sights" )] public List<EyeBoneTrack> AutoplayTracks { get; set; } = [];
 
 	[Property] public List<EyeSoundCue> SoundCues { get; set; } = [];
+	[Property] public List<EyeCasingCue> CasingCues { get; set; } = [];
 
 	/// <summary>The attachment muzzle effects come from, made into an object the first time it's needed.</summary>
 	[Property] public string MuzzleAttachment { get; set; } = "muzzle";
@@ -171,9 +172,27 @@ public sealed class EyeViewModel : BaseWeaponModel
 			stand = new GameObject( GameObject, true, attachment.Name + " (full size)" );
 			stand.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
 		}
-		var local = WorldTransform.ToLocal( attachment.WorldTransform );
-		stand.LocalTransform = new Transform( local.Position / Scale, local.Rotation );
+		stand.LocalTransform = FullSizeLocal( attachment );
 		return stand;
+	}
+
+	Transform FullSizeLocal( GameObject attachment )
+	{
+		var local = WorldTransform.ToLocal( attachment.WorldTransform );
+		return new Transform( local.Position / Scale, local.Rotation );
+	}
+
+	/// <summary>Throw a casing from its port, where that would be with the view model at full size (or short of a wall in between).</summary>
+	void ThrowCasing( EyeCasingCue cue )
+	{
+		if ( Application.IsDedicatedServer || Renderer.GetAttachmentObject( cue.Attachment ) is not { } attachment ) return;
+		var port = WorldTransform.ToWorld( FullSizeLocal( attachment ) );
+		var weapon = GetComponentInParent<EyeWeapon>( includeDisabled: true );
+		var trace = Scene.Trace.Ray( WorldPosition, port.Position ).Radius( 1f ).WithoutTags( "player", "trigger", "particles" );
+		if ( weapon.IsValid() ) trace = trace.IgnoreGameObjectHierarchy( weapon.GameObject.Root );
+		var tr = trace.Run();
+		if ( tr.Hit ) port.Position = tr.EndPosition;
+		EyeCasing.Throw( Scene, cue, port, weapon?.Owner is { } owner && owner.IsValid() ? owner.Velocity : default );
 	}
 
 	/// <summary>Draw the view model at the scale for the camera's field of view (see <see cref="WideViewScale"/>).</summary>
@@ -227,7 +246,7 @@ public sealed class EyeViewModel : BaseWeaponModel
 		base.OnAttack( hitPoint, origin );
 		if ( hand == EyeHand.Both && OffhandMuzzle.IsValid() )
 		{
-			// The left gun's flash and brass as well.
+			// The left gun's flash as well.
 			MuzzleGameObject = OffhandMuzzle;
 			base.OnAttack( hitPoint, origin );
 			MuzzleGameObject = MainMuzzle;
@@ -361,12 +380,15 @@ public sealed class EyeViewModel : BaseWeaponModel
 	void PlayCues( SkinnedModelRenderer.SequenceAccessor sequence )
 	{
 		// A raise run backwards makes no sounds of its own.
-		if ( SoundCues.Count == 0 || reversed || string.IsNullOrEmpty( playing ) || sequence.Name != playing ) return;
+		if ( (SoundCues.Count == 0 && CasingCues.Count == 0) || reversed || string.IsNullOrEmpty( playing ) || sequence.Name != playing ) return;
 		float cycle = Math.Clamp( sequence.TimeNormalized, 0, 1 );
 		if ( cycle < lastCycle ) lastCycle = -0.001f; // looped
 		foreach ( var cue in SoundCues )
 			if ( cue.Sound is not null && cue.Cycle > lastCycle && cue.Cycle <= cycle && string.Equals( cue.Sequence, playing, StringComparison.OrdinalIgnoreCase ) )
 				GameObject.PlaySound( cue.Sound );
+		foreach ( var cue in CasingCues )
+			if ( cue.Cycle > lastCycle && cue.Cycle <= cycle && string.Equals( cue.Sequence, playing, StringComparison.OrdinalIgnoreCase ) )
+				ThrowCasing( cue );
 		lastCycle = cycle;
 	}
 

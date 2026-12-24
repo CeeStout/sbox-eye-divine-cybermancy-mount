@@ -131,6 +131,8 @@ The controls follow E.Y.E.'s:
 - Sprinting lowers the gun, and reloads and other view-model animations play their own sounds.
 - An empty magazine reloads by itself once the last shot is done, as in Source, and aiming or sprinting
   gives way to the reload animation.
+- Guns throw the game's own pistol, rifle and shotgun casings where their animations do (a pump shotgun's on the
+  pump). Only the shooter sees them.
 
 **Ammo.** Each gun has a reserve of its own ammo type (`mount://eye/scripts/ammo/<gun>.ammo`), shown in the
 HUD. The BK13 pistols share one type, and the 444 Bear Killer shares one with its katana pair. E.Y.E. buys

@@ -418,6 +418,9 @@ internal sealed class WeaponPartLoader( WeaponDefinition weapon, bool viewModel 
 					foreach ( var (cycle, name) in sequence.Sounds )
 						if ( Sound( name ) is { } sound )
 							part.SoundCues.Add( new EyeSoundCue { Sequence = sequence.Name, Cycle = cycle, Sound = sound } );
+				// Casings leave by the sequences' own events, not with every shot as the engine's brass does.
+				part.EjectBrass = null;
+				AddCasings( part, model, table );
 				if ( part.IdleSequence is not null )
 				{
 					renderer.Sequence.Name = part.IdleSequence;
@@ -433,6 +436,25 @@ internal sealed class WeaponPartLoader( WeaponDefinition weapon, bool viewModel 
 			}
 		}
 		return builder.Create();
+	}
+
+	/// <summary>Source throws casings from a view model's second attachment: "1" on every E.Y.E. gun that ejects, "1dual" for a left gun.</summary>
+	void AddCasings( EyeViewModel part, Model model, List<SequenceInfo> table )
+	{
+		var kinds = new Dictionary<int, (Model Model, SoundEvent Bounce)>();
+		foreach ( var sequence in table )
+			foreach ( var (cycle, type, offhand) in sequence.Casings ?? [] )
+			{
+				var port = offhand ? "1dual" : "1";
+				if ( model.Attachments?.All?.Any( a => a.Name == port ) != true ) continue;
+				if ( !kinds.TryGetValue( type, out var kind ) )
+				{
+					var file = type switch { 1 => "rifleshell", 2 => "shotgun_shell", _ => "shell" };
+					kinds[type] = kind = (LoadModel( $"models/weapons/{file}.mdl" ), Sound( type == 2 ? "Bounce.ShotgunShell" : "Bounce.Shell" ));
+				}
+				if ( kind.Model is null ) continue;
+				part.CasingCues.Add( new EyeCasingCue { Sequence = sequence.Name, Cycle = cycle, Attachment = port, Model = kind.Model, Bounce = kind.Bounce } );
+			}
 	}
 
 	/// <summary>How far in front of the camera the scaled view model's muzzle sits in its idle pose (mount default).</summary>
