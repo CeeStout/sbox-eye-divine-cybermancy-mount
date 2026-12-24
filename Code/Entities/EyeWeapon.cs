@@ -122,6 +122,7 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	bool baseAutomatic;
 	float baseDelay = -1;
 	int volleyPellet;
+	bool modeApplied;
 
 	public override void PrimaryAttack()
 	{
@@ -254,6 +255,8 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	protected override void Think()
 	{
 		base.Think();
+		// The mode is synced, its fire rate isn't: a gun dropped in its second mode comes to another player with it.
+		if ( modeApplied != AltMode ) ApplyMode();
 		DecayPunch( Time.Delta );
 		if ( !Input.Down( "attack1" ) ) ShotsFired = 0;
 
@@ -305,13 +308,19 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	void SetAltMode( bool alt )
 	{
 		AltMode = alt;
+		ApplyMode();
+		StopLoop( tail: false );
+		if ( DryFireSound is not null ) GameObject.PlaySound( DryFireSound );
+	}
+
+	void ApplyMode()
+	{
+		bool alt = modeApplied = AltMode;
 		if ( baseDelay < 0 ) { baseDelay = PrimaryDelay; baseAutomatic = PrimaryAutomatic; }
 		bool single = alt && FireMode == EyeFireMode.Single;
 		bool rate = alt && FireMode is EyeFireMode.Single or EyeFireMode.Rate or EyeFireMode.Double;
 		PrimaryAutomatic = !single && baseAutomatic;
 		PrimaryDelay = rate && AltDelay > 0 ? AltDelay : baseDelay;
-		StopLoop( tail: false );
-		if ( DryFireSound is not null ) GameObject.PlaySound( DryFireSound );
 	}
 
 	// ---- Blocking ---------------------------------------------------------------------------------------------
