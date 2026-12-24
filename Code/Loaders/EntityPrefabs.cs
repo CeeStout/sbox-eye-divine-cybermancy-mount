@@ -1,6 +1,7 @@
 using System;
 using EyeMount.Entities;
 using EyeMount.Formats.Mdl;
+using EyeMount.Formats.Audio;
 using Sandbox.Npcs;
 using Sandbox.Npcs.Layers;
 
@@ -51,6 +52,21 @@ internal abstract class EntityPrefabLoader : ResourceLoader<EyeGameMount>
 		if ( string.IsNullOrWhiteSpace( name ) || Host.SoundScripts is null || !Host.SoundScripts.Sounds.TryGetValue( name, out var script ) ) return null;
 		var sound = SoundEventLoader.Build( Host, script.Waves, script.Volume, script.Pitch, script.SoundLevel );
 		return sound is null ? null : MapLoader.Embed( sound );
+	}
+
+	/// <summary>The length of a sound script entry's first wave, in seconds; 0 when it can't be read.</summary>
+	protected float WaveSeconds( string name )
+	{
+		if ( string.IsNullOrWhiteSpace( name ) || Host.SoundScripts is null || !Host.SoundScripts.Sounds.TryGetValue( name, out var script ) ) return 0;
+		var wave = script.Waves.FirstOrDefault();
+		var bytes = wave is null ? null : Host.Content.Read( "sound/" + wave );
+		if ( bytes is null ) return 0;
+		try
+		{
+			var wav = WavFile.Read( bytes );
+			return wav.SampleRate > 0 && wav.Pcm16 is not null ? wav.SampleFrames / (float)wav.SampleRate : 0;
+		}
+		catch ( Exception ) { return 0; }
 	}
 
 	protected SoundEvent FirstSound( params string[] names )
@@ -180,6 +196,10 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 				w.LoopTailSound = Slot( loops.Tail );
 				w.AltLoopSound = Slot( loops.AltLoop );
 				w.AltLoopTailSound = Slot( loops.AltTail );
+				// A "loop" no longer than one shot is that shot's sound: the game restarts it with every shot.
+				w.LoopPerShot = WaveSeconds( loops.Loop is null ? null : script.Sound( loops.Loop ) ) is > 0 and var loop && loop <= w.PrimaryDelay + 0.02f;
+				float altDelay = w.AltDelay > 0 ? w.AltDelay : w.PrimaryDelay;
+				w.AltLoopPerShot = WaveSeconds( loops.AltLoop is null ? null : script.Sound( loops.AltLoop ) ) is > 0 and var altLoop && altLoop <= altDelay + 0.02f;
 			}
 
 			if ( view.First( "ACT_VM_RELOAD" ) is { Duration: > 0 } reload ) w.ReloadTime = Math.Clamp( reload.Duration, 0.4f, 5f );

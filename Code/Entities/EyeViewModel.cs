@@ -82,6 +82,7 @@ public sealed class EyeViewModel : BaseWeaponModel
 
 	string playing;
 	bool returnsToIdle;
+	bool reversed;
 	TimeSince sinceStarted;
 	float lastCycle;
 	int aim;
@@ -112,6 +113,12 @@ public sealed class EyeViewModel : BaseWeaponModel
 		if ( lowered && !wasLowered ) transition = LowerSequence;
 		else if ( !lowered && wasLowered ) transition = RaiseSequence;
 		else if ( aim > 0 && aim != wasAim ) transition = At( AimInSequences, aim - 1 );
+		else if ( aim == 0 && wasAim > 0 && !lowered && At( AimInSequences, wasAim - 1 ) is { } raise )
+		{
+			// The models have no way back down from a sight: the game fades to idle. Run the raise backwards.
+			PlayOnce( raise, reverse: true );
+			return;
+		}
 		if ( !string.IsNullOrEmpty( transition ) ) PlayOnce( transition );
 		else Play( CurrentIdle, loop: true );
 	}
@@ -202,7 +209,8 @@ public sealed class EyeViewModel : BaseWeaponModel
 		var sequence = Renderer.Sequence;
 		PlayCues( sequence );
 		if ( !returnsToIdle || sinceStarted < 0.1f ) return;
-		if ( sequence.Name != playing || sequence.IsFinished || sequence.TimeNormalized >= 0.999f )
+		bool done = reversed ? sequence.TimeNormalized <= 0.001f : sequence.IsFinished || sequence.TimeNormalized >= 0.999f;
+		if ( sequence.Name != playing || done )
 			Play( CurrentIdle, loop: true );
 	}
 
@@ -285,7 +293,8 @@ public sealed class EyeViewModel : BaseWeaponModel
 
 	void PlayCues( SkinnedModelRenderer.SequenceAccessor sequence )
 	{
-		if ( SoundCues.Count == 0 || string.IsNullOrEmpty( playing ) || sequence.Name != playing ) return;
+		// A raise run backwards makes no sounds of its own.
+		if ( SoundCues.Count == 0 || reversed || string.IsNullOrEmpty( playing ) || sequence.Name != playing ) return;
 		float cycle = Math.Clamp( sequence.TimeNormalized, 0, 1 );
 		if ( cycle < lastCycle ) lastCycle = -0.001f; // looped
 		foreach ( var cue in SoundCues )
@@ -304,20 +313,22 @@ public sealed class EyeViewModel : BaseWeaponModel
 
 	static string Pick( List<string> names ) => names is { Count: > 0 } ? names[Random.Shared.Next( names.Count )] : null;
 
-	void PlayOnce( string name )
+	void PlayOnce( string name, bool reverse = false )
 	{
 		if ( string.IsNullOrEmpty( name ) ) return;
-		Play( name, loop: false );
+		Play( name, loop: false, reverse );
 		returnsToIdle = true;
 	}
 
-	void Play( string name, bool loop )
+	void Play( string name, bool loop, bool reverse = false )
 	{
 		if ( string.IsNullOrEmpty( name ) || !Renderer.IsValid() ) return;
 		var sequence = Renderer.Sequence;
 		sequence.Looping = loop;
 		sequence.Name = name;
-		sequence.Time = 0;
+		reversed = reverse;
+		Renderer.PlaybackRate = reverse ? -1 : 1;
+		sequence.Time = reverse ? MathF.Max( sequence.Duration - 0.001f, 0 ) : 0;
 		playing = name;
 		returnsToIdle = false;
 		sinceStarted = 0;

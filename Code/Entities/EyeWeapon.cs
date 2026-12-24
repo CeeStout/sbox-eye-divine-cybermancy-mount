@@ -89,6 +89,9 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	/// <summary>The second mode's loop and tail. Without them the second mode plays <see cref="BaseCombatWeapon.AttackSound"/> per shot.</summary>
 	[Property, Feature( "Sounds" )] public SoundEvent AltLoopSound { get; set; }
 	[Property, Feature( "Sounds" )] public SoundEvent AltLoopTailSound { get; set; }
+	/// <summary>The loop is one shot long: start it again on every shot instead of letting it run.</summary>
+	[Property, Feature( "Sounds" )] public bool LoopPerShot { get; set; }
+	[Property, Feature( "Sounds" )] public bool AltLoopPerShot { get; set; }
 
 	/// <summary>True while the second fire mode is selected.</summary>
 	[Sync] public bool AltMode { get; set; }
@@ -118,6 +121,7 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 
 	bool baseAutomatic;
 	float baseDelay = -1;
+	int volleyPellet;
 
 	public override void PrimaryAttack()
 	{
@@ -214,8 +218,10 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 		bool swing = PrimaryMelee || (SecondaryMelee && shot.Origin.HasValue);
 		if ( !swing )
 		{
-			// The tracer leaves from the gun that fired.
-			if ( !IsProxy ) EyeView?.SelectMuzzle( ShotHand == EyeHand.Offhand );
+			// The tracer leaves from the gun that fired; a volley from both guns alternates between them.
+			if ( !shot.NoEvents ) volleyPellet = 0;
+			bool offhand = ShotHand == EyeHand.Offhand || (ShotHand == EyeHand.Both && volleyPellet++ % 2 == 1);
+			if ( !IsProxy ) EyeView?.SelectMuzzle( offhand );
 			if ( CurrentLoop is null || shot.NoEvents )
 			{
 				base.OnShootEffects( shot );
@@ -356,7 +362,14 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	{
 		var sound = CurrentLoop;
 		sinceLoopShot = 0;
-		if ( loop is { IsPlaying: true } ) return;
+		if ( loop is { IsPlaying: true } )
+		{
+			// The game sounds its loop slot on every shot, on the weapon channel, which cuts the last one off. Its
+			// long loops are recordings of a whole burst and play through; a "loop" no longer than one shot (the
+			// Caw Hammer's 0.2 s) is a single shot's sound, so it starts again with every shot to stay in step.
+			if ( !(AltMode ? AltLoopPerShot : LoopPerShot) ) return;
+			loop.Stop( 0.01f );
+		}
 		loop = GameObject.PlaySound( sound );
 		loopTail = AltMode ? AltLoopTailSound : LoopTailSound;
 	}

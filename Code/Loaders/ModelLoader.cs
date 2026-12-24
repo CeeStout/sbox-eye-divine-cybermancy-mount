@@ -95,6 +95,11 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 		{
 			var part = mdl.BodyParts[bp];
 			bool isGroup = part.Models.Count > 1;
+			// Register every choice in order, empty ones included: the builder makes a group's first registered
+			// choice its default, and Source's default is choice 0, which in E.Y.E.'s characters is "blank" (no
+			// holstered guns, hats or glasses). The builder registers the choice before it drops the null mesh.
+			if ( isGroup )
+				for ( int m = 0; m < part.Models.Count; m++ ) builder.AddMesh( null, 0, part.Name, m );
 			for ( int m = 0; m < part.Models.Count && m < vtx[bp].Count; m++ )
 			{
 				var subModel = part.Models[m];
