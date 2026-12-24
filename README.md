@@ -144,7 +144,8 @@ it's a weapon).
 
 **Hit groups.** NPC models keep their hitboxes, so bullets land on a head, chest, arm or leg and pass the
 hit group to the damage as a tag (`head`, `chest`, `stomach`, `arm`, `leg`, with `left` or `right`), which games
-such as Sandbox use for headshots. NPCs flinch where they're hit. The game's `sk_npc_*` hit group scales are
+such as Sandbox use for headshots. NPCs flinch where they're hit, and a moving NPC stops for a flinch (at most one every 2.5 seconds, so
+sustained fire doesn't pin it down). The game's `sk_npc_*` hit group scales are
 all 1, so the mount adds no multiplier of its own.
 
 Check the [entity inventory](docs/ENTITIES.md) before relying on a particular class. The mount provides

@@ -1,5 +1,6 @@
 using System;
 using Sandbox.Npcs;
+using Sandbox.Npcs.Layers;
 
 namespace EyeMount.Entities;
 
@@ -166,7 +167,27 @@ public sealed class EyeNpc : BaseCombatNpc
 			Say( Voice.Pain );
 			sincePain = 0;
 		}
-		GetComponent<EyeNpcAnimator>()?.Flinch( damage.DamageInfo?.Tags );
+		if ( !IsProxy )
+		{
+			// Standing still for every hit would pin an NPC under sustained fire: hold for one flinch in a while.
+			bool hold = Health > 0 && sinceFlinchHold > 2.5f;
+			HitReaction( EyeNpcAnimator.HitPart( damage.DamageInfo?.Tags ) ?? "", hold );
+		}
+	}
+
+	TimeSince sinceFlinchHold = 10;
+
+	/// <summary>
+	/// Every client plays the flinch: each animates the NPC's renderer itself. A held flinch plays through
+	/// movement, and the host stands the NPC still for its length, as a Source NPC stops for a flinch.
+	/// </summary>
+	[Rpc.Broadcast]
+	void HitReaction( string part, bool hold )
+	{
+		float duration = GetComponent<EyeNpcAnimator>()?.Flinch( part, hold ) ?? 0;
+		if ( IsProxy || !hold || duration <= 0 ) return;
+		GetComponent<NavigationLayer>()?.HoldMovement( duration );
+		sinceFlinchHold = 0;
 	}
 
 	protected override void OnDeath( IDamageable.DeathEvent death )

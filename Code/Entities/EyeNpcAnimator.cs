@@ -102,19 +102,29 @@ public sealed class EyeNpcAnimator : Component, BaseCombatWeapon.IEvents
 		Renderer.PlaybackRate = moving ? Math.Clamp( speed / Math.Max( 1f, cycle ), 0.5f, 2f ) : 1f;
 	}
 
-	/// <summary>Play a one-shot hit reaction: for the part of the body the hit's hitbox tags name, as Source does, else a small flinch.</summary>
-	public void Flinch( TagSet hit = null )
+	/// <summary>The part of the body a hit's hitbox tags name (HEAD, LEFTARM...), as Source's flinches are named; null for none.</summary>
+	public static string HitPart( TagSet hit )
 	{
-		if ( oneShot ) return;
-		string part = null;
-		if ( hit is not null )
-		{
-			string side = hit.Has( "left" ) ? "LEFT" : "RIGHT";
-			part = hit.Has( "head" ) ? "HEAD" : hit.Has( "chest" ) ? "CHEST" : hit.Has( "stomach" ) ? "STOMACH"
-				: hit.Has( "arm" ) ? side + "ARM" : hit.Has( "leg" ) ? side + "LEG" : null;
-		}
-		if ( part is not null ) PlayActivity( false, $"ACT_FLINCH_{part}", "ACT_SMALL_FLINCH", "ACT_GESTURE_SMALL_FLINCH" );
-		else PlayActivity( false, "ACT_SMALL_FLINCH", "ACT_GESTURE_SMALL_FLINCH" );
+		if ( hit is null ) return null;
+		string side = hit.Has( "left" ) ? "LEFT" : "RIGHT";
+		return hit.Has( "head" ) ? "HEAD" : hit.Has( "chest" ) ? "CHEST" : hit.Has( "stomach" ) ? "STOMACH"
+			: hit.Has( "arm" ) ? side + "ARM" : hit.Has( "leg" ) ? side + "LEG" : null;
+	}
+
+	/// <summary>
+	/// Play a one-shot hit reaction: for the part of the body hit (<see cref="HitPart"/>), else a small flinch.
+	/// With <paramref name="hold"/> it plays through movement (the host stands the NPC still for it); without,
+	/// moving cuts it off. Returns the flinch's length in seconds, 0 when none played.
+	/// </summary>
+	public float Flinch( string part = null, bool hold = false )
+	{
+		if ( oneShot ) return 0;
+		bool played = !string.IsNullOrEmpty( part )
+			? PlayActivity( hold, $"ACT_FLINCH_{part}", "ACT_SMALL_FLINCH", "ACT_GESTURE_SMALL_FLINCH" )
+			: PlayActivity( hold, "ACT_SMALL_FLINCH", "ACT_GESTURE_SMALL_FLINCH" );
+		if ( !played ) return 0;
+		float duration = Renderer.Sequence.Duration;
+		return duration > 0 ? Math.Min( duration, 1.5f ) : 0.5f;
 	}
 
 	void BaseCombatWeapon.IEvents.OnWeaponEvent( BaseCombatWeapon weapon, string name )
@@ -156,15 +166,16 @@ public sealed class EyeNpcAnimator : Component, BaseCombatWeapon.IEvents
 		return result.ToArray();
 	};
 
-	void PlayActivity( bool whileMoving, params string[] candidates )
+	bool PlayActivity( bool whileMoving, params string[] candidates )
 	{
 		var activity = candidates.FirstOrDefault( a => Map.ContainsKey( a ) );
-		if ( activity is null ) return;
+		if ( activity is null || !Renderer.IsValid() ) return false;
 		Play( Pick( Map[activity] ), loop: false );
 		oneShot = true;
 		oneShotWhileMoving = whileMoving;
 		sinceOneShot = 0;
 		Renderer.PlaybackRate = 1f;
+		return true;
 	}
 
 	static string Pick( string[] names ) => names[Random.Shared.Next( names.Length )];
