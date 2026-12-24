@@ -282,7 +282,6 @@ Map selector pictures: `MapLoader.GetThumbnail` returns the game's `materials/vg
 `Mounts/eye/thumbs/maps/<map>.bsp.scene.png`, made with s&box's `mount_generatethumb` command, the layout
 Facepunch's mounts use. `Build` copies them into the build's `Assets/eye_thumbs`, which s&box mounts for an
 installed mount; mount code can't reach the engine's internal thumbs file system.
-Maps also register `maps/<map>_scriptless.bsp.scene`, built without `MapLoader.IsStoryEntity` classes.
 A map with a sky_camera also registers `maps/<map>_skybox.bsp.scene` (developer only): the 3D skybox area's
 faces, props, sprites, overlays, decals, ropes and lights at native size, plus the 2D sky, because the engine
 draws the skybox scene's sky behind a `Skybox3D` rather than the map's. The map holds a `Skybox3D` scaled by the

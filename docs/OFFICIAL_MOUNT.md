@@ -45,7 +45,7 @@ of s&box's official mounts. No pull request has been opened.
    Facepunch's Source loaders and dropping the duplicated format code.
 2. **Thumbnails.** Official mounts ship a generated picture for every map. This mount uses the game's own menu
    pictures at runtime and ships only cc_point's (the game has none). Running
-   `mount_generatethumbs eye` would produce pictures for all 120 map scenes (60 maps and their scriptless versions).
+   `mount_generatethumbs eye` would produce pictures for all 60 map scenes.
 3. **Gameplay scope.** The official Source mount also builds gameplay prefabs (Half-Life 2's items, NPCs with
    `ModelHitboxes`), and this mount follows the same engine conventions: finite reserves keyed by
    `BaseAmmoResource`, ammo pickups on `BaseAmmoPickup`, hitboxes tagged by hit group, and prefabs tagged `npc`,
@@ -79,8 +79,8 @@ of s&box's official mounts. No pull request has been opened.
 > Adds a mount for E.Y.E.: Divine Cybermancy as its own project folder. It reads the user's installed copy and
 > converts in memory: models with skins, body groups, physics and animations; materials and textures; sounds,
 > sound scripts and soundscapes; the game's weapons, NPCs (the interceptor gunship among them), ammo types, ammo
-> boxes and Medikit as prefabs; and its 60 maps as scenes, plus versions without their story scripting. It ships
-> no game content.
+> boxes and Medikit as prefabs; and its 60 maps as scenes. It ships no game
+> content.
 >
 > Gameplay follows the engine's conventions: each gun has a finite reserve of its own ammo type sized like the
 > Sandbox game's guns, reloads by itself when its magazine runs dry, and NPCs take damage through hitboxes read

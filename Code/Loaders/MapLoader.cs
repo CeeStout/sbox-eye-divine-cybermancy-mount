@@ -25,9 +25,6 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 	readonly Dictionary<(string, int), Material> surfaceMaterials = [];
 	MapStats stats;
 
-	/// <summary>False for the map without its story: no NPCs, dialogue, cutscenes, missions or start-up scripts.</summary>
-	readonly bool scripted;
-
 	/// <summary>
 	/// True for the scene of the map's 3D skybox alone (maps/x_skybox.bsp.scene): the area around its sky_camera,
 	/// at its own small scale. The map shows it through a <see cref="Skybox3D"/>, as Source draws it behind the
@@ -35,17 +32,16 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 	/// </summary>
 	readonly bool skyboxOnly;
 
-	public MapLoader( string file, bool scripted = true, bool skyboxOnly = false )
+	public MapLoader( string file, bool skyboxOnly = false )
 	{
 		this.file = file;
-		this.scripted = scripted;
 		this.skyboxOnly = skyboxOnly;
 	}
 
 	/// <summary>The path the map's 3D skybox scene is registered at.</summary>
 	internal static string SkyboxScenePath( string bspPath ) => bspPath[..^4] + "_skybox.bsp";
 
-	public override string Title => skyboxOnly ? $"{MapName} (3D skybox)" : scripted ? MapName : $"{MapName} (scriptless)";
+	public override string Title => skyboxOnly ? $"{MapName} (3D skybox)" : MapName;
 
 	string MapName => System.IO.Path.GetFileNameWithoutExtension( file );
 
@@ -89,22 +85,7 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 	/// named outside mount:// on purpose: the engine resolves a mount:// name by asking the mount's file table
 	/// first, which doesn't have them, and warns once per resource when the scene is deserialized.
 	/// </summary>
-	string RuntimePath => $"eye_runtime/{System.IO.Path.ChangeExtension( file, null )}{(skyboxOnly ? "_skybox" : scripted ? "" : "_scriptless")}";
-
-	/// <summary>
-	/// What the scriptless version leaves out: characters and what spawns them, dialogue, choreography, captions,
-	/// fades, missions and objectives, console commands, and the relays that start a level's script. Doors, lifts,
-	/// buttons, props, sounds and triggers stay, so the level still works as a place to play in.
-	/// </summary>
-	internal static bool IsStoryEntity( string classname )
-	{
-		classname = classname.ToLowerInvariant();
-		return classname.StartsWith( "npc_", StringComparison.Ordinal ) || classname.StartsWith( "point_eye", StringComparison.Ordinal )
-			|| classname is "dial_npc" or "scripted_sequence" or "logic_choreographed_scene" or "point_dialogue" or "game_text"
-				or "env_fade" or "point_clientcommand" or "point_servercommand" or "logic_auto" or "point_template" or "env_entity_maker"
-				or "ai_relationship" or "eye_relationship" or "eye_custmission" or "eye_tuto" or "info_objective" or "spawner_control"
-				or "reward_giver" or "point_viewcontrol" or "env_message" or "trigger_changelevel";
-	}
+	string RuntimePath => $"eye_runtime/{System.IO.Path.ChangeExtension( file, null )}{(skyboxOnly ? "_skybox" : "")}";
 
 	protected override void BuildScene()
 	{
@@ -131,9 +112,6 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 				Log.Info( $"[eye] 3D skybox {file}: {stats.SkyboxFaces} faces, {stats.StaticProps + stats.Props} props in {timer.Elapsed.TotalMilliseconds:0} ms" );
 				return;
 			}
-			// After the lightmaps: their exposure comes from what logic_auto sets as the map starts.
-			if ( !scripted ) entities = entities.Where( e => !IsStoryEntity( e.ClassName ) ).ToList();
-
 			var world = new GameObject( true, "worldspawn" );
 			waterLod = entities.Any( e => e.ClassName == "water_lod_control" );
 			BuildWorld( world, sky );

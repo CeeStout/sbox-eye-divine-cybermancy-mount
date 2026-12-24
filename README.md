@@ -72,7 +72,6 @@ Maps appear in the Sandbox map selector with the game's own menu pictures.
 | Ammo | `scripts/ammo/motra.ammo` | Reserve ammo type of a gun |
 | Items | `entities/items/ammo_motra.prefab`, `entities/items/item_medikit.prefab` | Ammo box and Medikit, picked up by walking into them |
 | Maps | `maps/<map>.bsp.scene` | A scene: open it in the editor or load it at runtime |
-| Maps without their story | `maps/<map>_scriptless.bsp.scene` | The same level with no NPCs, dialogue, cutscenes, missions or start-up scripts |
 | 3D skyboxes | `maps/<map>_skybox.bsp.scene` | The map's 3D skybox, which its `Skybox3D` renders (hidden from in-game lists) |
 
 Drag models into a scene, use materials on your own geometry, play sounds and sound events, or open a map as
