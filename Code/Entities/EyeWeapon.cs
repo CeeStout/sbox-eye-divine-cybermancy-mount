@@ -5,13 +5,14 @@ namespace EyeMount.Entities;
 
 /// <summary>
 /// An E.Y.E. weapon. Firing, ammo, reloading, damage and NPC use are the engine's <see cref="BaseCombatWeapon"/>;
-/// this adds what the game's weapons do beyond that: view kick, sights (Attack2), a second fire mode
-/// (Use + Attack2), the gun lowered while sprinting, blades that swing instead of fire, a world model that sits on
+/// this adds what the game's weapons do beyond that, with E.Y.E.'s controls: view kick, sights (Attack2), a second
+/// fire mode (Use, E), the dual BK13's second gun on Attack2, blades that swing on Attack1 and
+/// block on Attack2, the gun lowered while sprinting, a world model that sits on
 /// the hand bone of E.Y.E.'s own skeletons (and on a citizen's hold bone), and the pickup model shown while the
 /// weapon lies in the world.
 /// </summary>
 [Title( "E.Y.E. Weapon" ), Category( "E.Y.E." ), Icon( "sports_martial_arts" )]
-public sealed class EyeWeapon : BaseCombatWeapon
+public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 {
 	/// <summary>The primary attack swings: a short trace in front of the holder rather than a bullet.</summary>
 	[Property, Feature( "Melee" )] public bool PrimaryMelee { get; set; }
@@ -23,6 +24,18 @@ public sealed class EyeWeapon : BaseCombatWeapon
 	[Property, Feature( "Melee" )] public float MeleeDamage { get; set; } = 35f;
 	[Property, Feature( "Melee" )] public float MeleeDelay { get; set; } = 0.6f;
 	[Property, Feature( "Melee" )] public SoundEvent MeleeSound { get; set; }
+
+	/// <summary>Holding Attack2 raises the blade to block (E.Y.E.'s parade): no swings, and less damage from the front.</summary>
+	[Property, Feature( "Melee" )] public bool CanBlock { get; set; }
+
+	/// <summary>The part of a blocked hit that still lands (mount default).</summary>
+	[Property, Feature( "Melee" )] public float BlockDamageScale { get; set; } = 0.25f;
+
+	/// <summary>Seconds after raising the block in which a hit is parried outright (mount default).</summary>
+	[Property, Feature( "Melee" )] public float ParryWindow { get; set; } = 0.25f;
+
+	/// <summary>Hits from within this angle of the holder's facing, in degrees either side, are blocked (mount default).</summary>
+	[Property, Feature( "Melee" )] public float BlockAngle { get; set; } = 70f;
 
 	/// <summary>Shown while nobody holds the weapon; hidden while it's in an inventory.</summary>
 	[Property] public GameObject PickupModel { get; set; }
@@ -54,11 +67,17 @@ public sealed class EyeWeapon : BaseCombatWeapon
 	/// <summary>Bullet spread while aiming, as a fraction of the hip-fire spread (mount default).</summary>
 	[Property, Feature( "Handling" )] public float AimSpreadScale { get; set; } = 0.5f;
 
-	/// <summary>The second fire mode, switched with Use + Attack2.</summary>
+	/// <summary>The second fire mode, switched with Use (E) when not looking at something usable.</summary>
 	[Property, Feature( "Handling" )] public EyeFireMode FireMode { get; set; }
 
 	/// <summary>Seconds between shots in the second mode; 0 keeps the primary rate.</summary>
 	[Property, Feature( "Handling" )] public float AltDelay { get; set; }
+
+	/// <summary>
+	/// A gun in each hand (the dual BK13): in the first mode Attack1 fires the right one and Attack2 the left;
+	/// the second mode fires both on Attack1.
+	/// </summary>
+	[Property, Feature( "Handling" )] public bool OffhandGun { get; set; }
 
 	/// <summary>
 	/// A looping fire sound played while the trigger is held in the first mode, in place of <see cref="BaseCombatWeapon.AttackSound"/>
@@ -86,8 +105,14 @@ public sealed class EyeWeapon : BaseCombatWeapon
 	/// <summary>Shots fired since the trigger was last released, for the view model's recoil sequences.</summary>
 	public int ShotsFired { get; private set; }
 
+	/// <summary>True while the blade is raised to block.</summary>
+	[Sync] public bool Blocking { get; set; }
+
+	/// <summary>Which gun the shot being shown came from, for <see cref="OffhandGun"/> weapons. Set on the shooter only.</summary>
+	public EyeHand ShotHand { get; private set; }
+
 	bool InNoFireZone => Holder?.GameObject?.GetComponent<EyeFireBlock>()?.Blocked == true;
-	public override bool CanPrimaryAttack() => !InNoFireZone && base.CanPrimaryAttack();
+	public override bool CanPrimaryAttack() => !InNoFireZone && !Blocking && base.CanPrimaryAttack();
 
 	EyeViewModel EyeView => ViewModel.IsValid() ? ViewModel.GetComponentInChildren<EyeViewModel>( true ) : null;
 
@@ -103,10 +128,16 @@ public sealed class EyeWeapon : BaseCombatWeapon
 			return;
 		}
 		LastAttackWasMelee = false;
-		if ( AltMode && FireMode == EyeFireMode.Double && IsHeld && Clip1 >= 2 ) FireVolley( 2 );
-		else base.PrimaryAttack();
+		bool both = AltMode && FireMode == EyeFireMode.Double && IsHeld && Clip1 >= 2;
+		ShotHand = both ? EyeHand.Both : EyeHand.Main;
+		try
+		{
+			if ( both ) FireVolley( 2 );
+			else base.PrimaryAttack();
+		}
+		finally { ShotHand = EyeHand.Main; }
 		ShotsFired++;
-		AddKick( AltMode && FireMode == EyeFireMode.Double ? 2 : 1 );
+		AddKick( both ? 2 : 1 );
 	}
 
 	/// <summary>Both barrels or both guns at once: the base shot, with <paramref name="shots"/> times the pellets and ammo.</summary>
@@ -127,14 +158,45 @@ public sealed class EyeWeapon : BaseCombatWeapon
 
 	public override void SecondaryAttack()
 	{
+		if ( OffhandFires )
+		{
+			FireOffhand();
+			return;
+		}
 		if ( !SecondaryMelee ) return;
 		Swing();
 		SetNextFire( MeleeDelay );
 	}
 
-	// Attack2 aims and switches modes for guns (see Think); only blades use it as an attack.
-	protected override bool WantsSecondaryAttack() => SecondaryMelee && base.WantsSecondaryAttack();
-	public override bool CanSecondaryAttack() => !InNoFireZone && SecondaryMelee && base.CanSecondaryAttack();
+	/// <summary>Attack2 fires the left gun: an offhand gun in its first mode.</summary>
+	bool OffhandFires => OffhandGun && !AltMode && !PrimaryMelee && !SecondaryMelee;
+
+	// Attack2 aims for guns (see Think) and blocks for blades; it attacks only with the pistol-and-blade pairs'
+	// blade and the dual BK13's left gun.
+	protected override bool WantsSecondaryAttack() => (SecondaryMelee || OffhandFires) && base.WantsSecondaryAttack();
+	public override bool CanSecondaryAttack() => !InNoFireZone && (SecondaryMelee || OffhandFires) && base.CanSecondaryAttack();
+
+	// Both guns feed from the one magazine.
+	public override bool HasSecondaryAmmo() => OffhandGun ? HasPrimaryAmmo() : base.HasSecondaryAmmo();
+
+	void FireOffhand()
+	{
+		LastAttackWasMelee = false;
+		if ( IsHeld && !TakePrimaryAmmo() ) return;
+		var ballistics = Ballistics;
+		var traces = ShootBullets( ballistics.Pellets, CurrentSpread, ballistics.Range, ballistics.Radius, ballistics.Damage, ballistics.Force );
+		TimeSinceShoot = 0f;
+		var effects = new ShotEffect[traces.Length];
+		for ( int i = 0; i < traces.Length; i++ )
+		{
+			var tr = traces[i];
+			effects[i] = new ShotEffect( tr.EndPosition, tr.Hit, tr.Normal, tr.GameObject, tr.Surface, null, i > 0 );
+		}
+		ShotHand = EyeHand.Offhand;
+		try { ShootEffects( effects ); }
+		finally { ShotHand = EyeHand.Main; }
+		AddKick( 1 );
+	}
 
 	void Swing()
 	{
@@ -152,6 +214,8 @@ public sealed class EyeWeapon : BaseCombatWeapon
 		bool swing = PrimaryMelee || (SecondaryMelee && shot.Origin.HasValue);
 		if ( !swing )
 		{
+			// The tracer leaves from the gun that fired.
+			if ( !IsProxy ) EyeView?.SelectMuzzle( ShotHand == EyeHand.Offhand );
 			if ( CurrentLoop is null || shot.NoEvents )
 			{
 				base.OnShootEffects( shot );
@@ -187,22 +251,39 @@ public sealed class EyeWeapon : BaseCombatWeapon
 		DecayPunch( Time.Delta );
 		if ( !Input.Down( "attack1" ) ) ShotsFired = 0;
 
-		if ( !PrimaryMelee && !SecondaryMelee && Input.Pressed( "attack2" ) )
+		// E.Y.E. switches fire modes on its own key; here it is Use (E), left to doors and buttons when one is
+		// under the crosshair.
+		if ( FireMode != EyeFireMode.None && Input.Pressed( "use" ) && !LookingAtUsable() ) SetAltMode( !AltMode );
+
+		if ( !PrimaryMelee && !SecondaryMelee && !OffhandGun && Input.Pressed( "attack2" ) )
 		{
-			if ( Input.Down( "use" ) && FireMode != EyeFireMode.None ) SetAltMode( !AltMode );
-			else if ( AimZoom.Count > 0 && !IsReloading && !Lowered ) SetAim( (AimLevel + 1) % (AimZoom.Count + 1) );
+			if ( AimZoom.Count > 0 && !IsReloading && !Lowered ) SetAim( (AimLevel + 1) % (AimZoom.Count + 1) );
 		}
 
 		var player = Owner;
+		bool block = CanBlock && Input.Down( "attack2" ) && !IsReloading && NextPrimaryFire <= 0;
+		if ( block != Blocking ) SetBlocking( block );
+
 		bool sprinting = player.IsValid() && player.IsOnGround && !player.IsDucking
 			&& player.Velocity.WithZ( 0 ).Length > MathF.Max( player.WalkSpeed, player.RunSpeed * 0.8f );
-		bool lower = sprinting && !IsReloading && TimeSinceShoot > 0.3f && !Input.Down( "attack1" );
+		bool lower = sprinting && !Blocking && !IsReloading && TimeSinceShoot > 0.3f && !Input.Down( "attack1" );
 		if ( lower && AimLevel > 0 ) SetAim( 0 );
 		if ( lower != Lowered )
 		{
 			Lowered = lower;
 			EyeView?.SetPose( AimLevel, Lowered );
 		}
+	}
+
+	/// <summary>Whether Use would press something: a pressable within reach under the crosshair.</summary>
+	bool LookingAtUsable()
+	{
+		var holder = Holder?.GameObject;
+		var ray = Owner.IsValid() ? new Ray( Owner.EyeTransform.Position, Owner.EyeTransform.Rotation.Forward ) : AimRay;
+		var trace = Scene.Trace.Ray( ray, 130f ).Radius( 2f );
+		if ( holder.IsValid() ) trace = trace.IgnoreGameObjectHierarchy( holder.Root );
+		var tr = trace.Run();
+		return tr.Hit && tr.GameObject.IsValid() && tr.GameObject.GetComponentInParent<Component.IPressable>( includeDisabled: false ) is not null;
 	}
 
 	void SetAim( int level )
@@ -218,11 +299,48 @@ public sealed class EyeWeapon : BaseCombatWeapon
 		AltMode = alt;
 		if ( baseDelay < 0 ) { baseDelay = PrimaryDelay; baseAutomatic = PrimaryAutomatic; }
 		bool single = alt && FireMode == EyeFireMode.Single;
-		bool rate = alt && FireMode is EyeFireMode.Single or EyeFireMode.Rate;
+		bool rate = alt && FireMode is EyeFireMode.Single or EyeFireMode.Rate or EyeFireMode.Double;
 		PrimaryAutomatic = !single && baseAutomatic;
 		PrimaryDelay = rate && AltDelay > 0 ? AltDelay : baseDelay;
 		StopLoop( tail: false );
 		if ( DryFireSound is not null ) GameObject.PlaySound( DryFireSound );
+	}
+
+	// ---- Blocking ---------------------------------------------------------------------------------------------
+	// The block is raised on the owner and synced; the host, where hits are dealt, scales the ones it stops.
+
+	TimeSince sinceBlockRaised;
+	bool wasBlocking;
+
+	void SetBlocking( bool block )
+	{
+		Blocking = block;
+		EyeView?.SetBlock( block, Owner.IsValid() && Owner.IsDucking );
+	}
+
+	void UpdateBlockTimer()
+	{
+		if ( Blocking && !wasBlocking ) sinceBlockRaised = 0;
+		wasBlocking = Blocking;
+	}
+
+	void Component.IDamageable.IEvents.OnDamaging( Component.IDamageable.DamageEvent e )
+	{
+		if ( !Blocking || !IsHeld || e.Cancelled ) return;
+		var holder = Holder?.GameObject;
+		if ( !holder.IsValid() || !e.Victim.IsValid() || e.Victim.Root != holder.Root ) return;
+		var info = e.DamageInfo;
+		// A blade stops blows and bullets, not blasts or falls.
+		if ( info?.Tags is { } tags && (tags.Has( "explosion" ) || tags.Has( "blast" ) || tags.Has( "fall" )) ) return;
+		Vector3 from = info is not null && info.Origin != default ? info.Origin
+			: e.Instigator.IsValid() ? e.Instigator.WorldPosition : info?.Position ?? default;
+		if ( from == default ) return;
+		var facing = (Owner.IsValid() ? Owner.EyeAngles.ToRotation().Forward : holder.WorldRotation.Forward).WithZ( 0 ).Normal;
+		var toAttacker = (from - holder.WorldPosition).WithZ( 0 ).Normal;
+		if ( facing.IsNearZeroLength || toAttacker.IsNearZeroLength ) return;
+		if ( Vector3.Dot( facing, toAttacker ) < MathF.Cos( BlockAngle * MathF.PI / 180f ) ) return;
+		if ( sinceBlockRaised < ParryWindow ) e.Cancelled = true;
+		else e.AcceptedDamage *= Math.Clamp( BlockDamageScale, 0, 1 );
 	}
 
 	// ---- Fire loops -----------------------------------------------------------------------------------------
@@ -272,6 +390,7 @@ public sealed class EyeWeapon : BaseCombatWeapon
 		StopLoop( tail: false );
 		AimLevel = 0;
 		Lowered = false;
+		if ( !IsProxy ) Blocking = false;
 		punch = punchVelocity = default;
 		zoom = 1;
 	}
@@ -383,6 +502,7 @@ public sealed class EyeWeapon : BaseCombatWeapon
 		base.OnUpdate();
 		if ( PickupModel.IsValid() && PickupModel.Enabled == IsHeld ) PickupModel.Enabled = !IsHeld;
 		UpdateLoop();
+		UpdateBlockTimer();
 	}
 
 	protected override void OnDisabled()
@@ -390,4 +510,12 @@ public sealed class EyeWeapon : BaseCombatWeapon
 		base.OnDisabled();
 		StopLoop( tail: false );
 	}
+}
+
+/// <summary>Which of a two-gun weapon's guns a shot came from.</summary>
+public enum EyeHand
+{
+	Main,
+	Offhand,
+	Both,
 }

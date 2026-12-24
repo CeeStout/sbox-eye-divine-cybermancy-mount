@@ -32,6 +32,23 @@ public sealed partial class EyeMapEntity
 		if ( Exhausted ) Emit( "OnAllSpawnedDead" );
 	}
 
+	/// <summary>
+	/// For a maker with "Player Area" set: one of the map's active info_spawn_streum points, chosen among those
+	/// around the players (within 4000 units, and not closer than the maker's "Distance to player for spawn" or
+	/// 256 units; these ranges are mount defaults), else any active one.
+	/// </summary>
+	EyeMapEntity AreaSpawn()
+	{
+		if ( Keys.GetInt( "PlayerArea" ) != 1 ) return null;
+		var points = logic.areaSpawns.Where( p => p.IsValid() && !p.disabled ).ToList();
+		if ( points.Count == 0 ) return null;
+		var players = Scene.GetAllComponents<PlayerController>().Select( p => p.WorldPosition ).ToList();
+		float near = System.Math.Max( 256, Keys.GetFloat( "DistanceNoSpawn" ) );
+		var around = points.Where( p => players.Count == 0 || players.Any( pos => p.WorldPosition.Distance( pos ) is var d && d >= near && d <= 4000 ) ).ToList();
+		if ( around.Count > 0 ) points = around;
+		return points[Game.Random.Int( 0, points.Count - 1 )];
+	}
+
 	void SpawnOne()
 	{
 		Prune();
@@ -49,8 +66,11 @@ public sealed partial class EyeMapEntity
 		if ( string.IsNullOrEmpty( path ) ) return;
 		var prefab = GameObject.GetPrefab( path );
 		if ( !prefab.IsValid() ) return;
-		var child = prefab.Clone( WorldTransform );
+		var child = prefab.Clone( AreaSpawn()?.WorldTransform ?? WorldTransform );
 		children.Add( child );
+		// A random maker carries the crew and stances its NPCs get; a template maker's come from the template.
+		var keys = Kind == "npc_template_maker" ? logic.Find( Keys.Get( "TemplateName" ) ).FirstOrDefault() ?? this : this;
+		if ( child.GetComponent<EyeNpc>() is { } npc ) SetUpNpc( npc, keys );
 		spawned++;
 		Emit( "OnSpawnNPC", child );
 		if ( Exhausted ) Emit( "OnAllSpawned", child );

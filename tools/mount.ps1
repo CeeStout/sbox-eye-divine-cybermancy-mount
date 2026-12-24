@@ -1,5 +1,5 @@
 # Builds, installs or removes the E.Y.E. mount for an installed copy of s&box. Used by the .bat files.
-#   Build:     compiles the project with s&box's own ProjectBuild.exe into build\EYE
+#   Build:     compiles the project with s&box's own ProjectBuild.exe into build\EYE, with the map thumbnails in Assets\eye_thumbs
 #   Install:   copies EYE\ (release zip) or build\EYE (clone) into <s&box>\mounts\EYE
 #   Uninstall: removes <s&box>\mounts\EYE
 #   Package:   zips build\EYE with the install scripts into dist\ for a GitHub release (run Build first)
@@ -55,6 +55,8 @@ if ( $Action -eq 'Package' ) {
 	if ( Test-Path $stage ) { Remove-Item $stage -Recurse -Force }
 	New-Item -ItemType Directory -Force -Path ( Join-Path $stage $folder ), ( Join-Path $stage 'tools' ) | Out-Null
 	Copy-Item $built ( Join-Path $stage $folder )
+	$assets = Join-Path $root "build\$folder\Assets"
+	if ( Test-Path $assets ) { Copy-Item $assets ( Join-Path $stage $folder ) -Recurse }
 	Copy-Item ( Join-Path $root 'tools\mount.ps1' ) ( Join-Path $stage 'tools' )
 	foreach ( $f in 'Install.bat', 'Uninstall.bat', 'README.md', 'LICENSE' ) { Copy-Item ( Join-Path $root $f ) $stage }
 	$zip = Join-Path $root "dist\sbox-eye-divine-cybermancy-mount-$Version.zip"
@@ -77,6 +79,14 @@ switch ( $Action ) {
 		Push-Location $sbox
 		try { & $exe --project ( Join-Path $root '.sbproj' ) --out $out } finally { Pop-Location }
 		if ( -not ( Test-Path ( Join-Path $out 'package.local.eye.dll' ) ) ) { throw 'The build produced no package.local.eye.dll. See the errors above.' }
+		# Map pictures for maps the game ships none for. s&box mounts an installed mount's Assets folder; the mount
+		# loads them from eye_thumbs there.
+		$thumbs = Join-Path $root 'Mounts\eye\thumbs'
+		if ( Test-Path $thumbs ) {
+			$dest = Join-Path $out 'Assets\eye_thumbs'
+			New-Item -ItemType Directory -Force -Path $dest | Out-Null
+			Copy-Item -Path ( Join-Path $thumbs '*' ) -Destination $dest -Recurse -Force
+		}
 		Write-Host "Built $out\package.local.eye.dll"
 	}
 	'Install' {

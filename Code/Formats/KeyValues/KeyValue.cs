@@ -126,18 +126,13 @@ public sealed class KeyValue
 			{
 				quoted = true;
 				position++;
+				// No escape sequences: Source reads these files with them off, and materials and scripts write
+				// paths with backslashes ("models\tube\tube_01" must not become a tab).
 				var sb = new StringBuilder();
 				while ( position < text.Length )
 				{
 					c = text[position++];
 					if ( c == '"' ) break;
-					if ( c == '\\' && position < text.Length )
-					{
-						var n = text[position];
-						if ( n == 'n' ) { sb.Append( '\n' ); position++; continue; }
-						if ( n == 't' ) { sb.Append( '\t' ); position++; continue; }
-						if ( n == '"' || n == '\\' ) { sb.Append( n ); position++; continue; }
-					}
 					sb.Append( c );
 				}
 				token = sb.ToString();

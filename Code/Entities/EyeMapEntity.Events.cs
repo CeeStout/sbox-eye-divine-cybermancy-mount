@@ -15,6 +15,10 @@ public sealed partial class EyeMapLogic
 	internal int coop;
 	internal readonly HashSet<GameObject> artefacts = [];
 	internal readonly List<EyeMapEntity> counters = [];
+	/// <summary>Relationship entities applied and not reverted.</summary>
+	internal readonly List<EyeMapEntity> relations = [];
+	/// <summary>info_spawn_streum points, where makers with "Player Area" set spawn their NPCs.</summary>
+	internal readonly List<EyeMapEntity> areaSpawns = [];
 	readonly Dictionary<int,(string Text, float Until, Vector2 At, Color Color)> captions = [];
 	float fadeBegin, fadeDuration, fadeHold;
 	bool fadeOut;
@@ -111,7 +115,8 @@ public sealed partial class EyeMapEntity
 		or "alive_counter" or "dead_counter" or "spawner_control" or "info_ladder_dismount"
 		or "point_eyefaction" or "reward_giver" or "point_eyemychapter" or "point_eyeloadmap" or "eye_tuto"
 		or "eye_shopping" or "point_eyesaintdoor" or "point_eyereinforcements" or "point_eyedestinymaster"
-		or "point_eyesuppabonus" or "point_eyestealthmissionreward" or "eye_custmission" or "logic_choreographed_scene";
+		or "point_eyesuppabonus" or "point_eyestealthmissionreward" or "eye_custmission" or "logic_choreographed_scene"
+		or "info_spawn_streum";
 
 	void Configure()
 	{
@@ -123,6 +128,7 @@ public sealed partial class EyeMapEntity
 			logic.objectives.Add( this );
 		}
 		if ( Kind is "dead_counter" or "alive_counter" ) logic.counters.Add( this );
+		if ( Kind == "info_spawn_streum" ) logic.areaSpawns.Add( this );
 		if ( Kind == "info_particle_system" ) disabled = Keys.GetInt( "start_active" ) == 0;
 		if ( Kind == "env_fire" ) disabled |= (flags & 1) == 0;
 		if ( Kind is "env_spark" or "env_beam" ) disabled |= (flags & (Kind == "env_spark" ? 64 : 1)) == 0;
@@ -144,7 +150,7 @@ public sealed partial class EyeMapEntity
 		if ( Kind == "point_eyereinforcements" ) logic.Reinforcements = Keys.GetInt( "pointstogo", 1 );
 		if ( Kind == "env_sun" ) logic.sun = this;
 		if ( Kind is "info_objective" or "point_camera" ) Follow( Keys.Get( "parentname" ) );
-		if ( Kind == "ai_relationship" && Keys.GetInt( "StartActive" ) != 0 ) Relationships( false );
+		if ( Kind is "ai_relationship" or "eye_relationship" && Keys.GetInt( "StartActive" ) != 0 ) Relationships( false );
 		if ( Kind == "env_shake" )
 		{
 			var shake = Components.Create<Sandbox.Mapping.EnvShake>();
@@ -251,6 +257,8 @@ public sealed partial class EyeMapEntity
 			case "coopmissioncompleted": case "coopmissionfailed":
 				Emit( op == "coopmissioncompleted" ? "OutCoopMissionEnded" : "OutCoopMissionFailed", who );
 				logic.coop = 0; return true;
+			case "activate" when Kind == "info_spawn_streum":
+				disabled = false; return true;
 			case "activate" when Kind is "dead_counter" or "alive_counter":
 				disabled = false; value = 0; CountNpc( null ); return true;
 			case "respawn" when Kind == "recovery_object":
@@ -266,26 +274,62 @@ public sealed partial class EyeMapEntity
 		return new Color( rgb.x / 255, rgb.y / 255, rgb.z / 255 );
 	}
 
+	// A relationship entity stays on once applied, until reverted: NPCs spawned meanwhile that match it get it too.
 	void Relationships( bool reset )
 	{
-		bool eye = Kind == "eye_relationship";
-		foreach ( var node in logic.Find( Keys.Get( eye ? "target" : "subject" ) ) )
+		if ( reset )
 		{
-			if ( node.Subject.GetComponent<EyeNpc>() is not { } npc ) continue;
-			if ( reset ) { npc.RestoreStance(); continue; }
-			if ( eye )
+			logic.relations.Remove( this );
+			foreach ( var npc in Scene.GetAllComponents<EyeNpc>().Where( Matches ).ToList() )
 			{
-				foreach ( var crew in EyeNpc.Crews ) npc.MapStance( crew, Keys.GetInt( crew[4..], 10 ) );
-				npc.MapStance( Factions.Player, Keys.GetInt( "player", 10 ) );
+				npc.RestoreStance();
+				foreach ( var other in logic.relations ) other.ApplyRelationship( npc );
 			}
-			else
-			{
-				string target = Keys.Get( "target" );
-				if ( target is "player" or "!player" ) npc.MapStance( Factions.Player, Keys.GetInt( "disposition" ) );
-				foreach ( var other in logic.Find( target ) )
-					if ( other.Subject.GetComponent<EyeNpc>() is { } dest ) npc.MapStance( dest.Faction, Keys.GetInt( "disposition" ) );
-			}
+			return;
 		}
+		if ( !logic.relations.Contains( this ) ) logic.relations.Add( this );
+		foreach ( var npc in Scene.GetAllComponents<EyeNpc>().ToList() ) ApplyRelationship( npc );
+	}
+
+	/// <summary>The crew an EYE_relationship's "or Class Target" names.</summary>
+	static string CrewFromClass( int code ) => code switch
+	{
+		20 => "eye_streum", 21 => "eye_federal", 22 => "eye_bandit", 23 => "eye_jian", 24 => "eye_culter", _ => null
+	};
+
+	/// <summary>Whether this relationship entity's subjects include the NPC: by entity name, class name or (EYE_relationship) crew.</summary>
+	bool Matches( EyeNpc npc )
+	{
+		bool eye = Kind == "eye_relationship";
+		var name = Keys.Get( eye ? "target" : "subject" );
+		if ( eye && CrewFromClass( Keys.GetInt( "class", 55 ) ) is { } crew && string.Equals( npc.Faction, crew, StringComparison.OrdinalIgnoreCase ) ) return true;
+		if ( string.IsNullOrWhiteSpace( name ) ) return false;
+		if ( string.Equals( name, npc.ClassName, StringComparison.OrdinalIgnoreCase ) ) return true;
+		return logic.Find( name ).Any( n => n.Subject == npc.GameObject || n.Subject.Root == npc.GameObject.Root );
+	}
+
+	internal void ApplyRelationship( EyeNpc npc )
+	{
+		if ( !npc.IsValid() || !Matches( npc ) ) return;
+		if ( Kind == "eye_relationship" )
+		{
+			foreach ( var crew in EyeNpc.Crews ) npc.MapStance( crew, Keys.GetInt( crew[4..], 10 ) );
+			npc.MapStance( Factions.Player, Keys.GetInt( "player", 10 ) );
+			return;
+		}
+		string target = Keys.Get( "target" );
+		if ( target is "player" or "!player" ) npc.MapStance( Factions.Player, Keys.GetInt( "disposition" ) );
+		foreach ( var other in Scene.GetAllComponents<EyeNpc>() )
+			if ( other != npc && (string.Equals( target, other.ClassName, StringComparison.OrdinalIgnoreCase )
+				|| logic.Find( target ).Any( n => n.Subject == other.GameObject ) ) )
+				npc.MapStance( other.Faction, Keys.GetInt( "disposition" ) );
+	}
+
+	/// <summary>An NPC a map entity or spawner made: its keys' crew and stances, then the relationship entities that are on.</summary>
+	void SetUpNpc( EyeNpc npc, EyeMapEntity keys )
+	{
+		npc.ApplyMapKeys( ( key, fallback ) => keys.Keys.GetInt( key, fallback ) );
+		foreach ( var relation in logic.relations ) relation.ApplyRelationship( npc );
 	}
 
 	internal void CountNpc( EyeNpc victim )

@@ -36,3 +36,6 @@ local.settings.json
 
 # Kept locally, not published
 COMPATIBILITY.md
+
+# Local copy of Mounts/eye/thumbs for the editor; builds copy them
+/Assets/eye_thumbs/

@@ -6,7 +6,9 @@ namespace EyeMount.Entities;
 /// <summary>
 /// An E.Y.E. character or creature on the engine's combat NPC: it searches for hostiles, closes to its
 /// weapon's range, fires in bursts, takes cover and ragdolls on death. E.Y.E.'s factions ("crews" in its
-/// FGD: Federal, Jian, Culter, Bandits, Streum) are kept apart, each hostile to the others and to players.
+/// FGD: Federal, Jian, Culter, Bandits, Streum) are kept apart: each crew sticks together and is hostile to the
+/// others. The players' crew (Culter unless the map's point_EYEFaction says Jian) is on their side; the rest
+/// attack them. Maps change this per NPC (its "My Crew" and relationship keys) and with relationship entities.
 /// It voices the game's pain, death, alert and idle sound scripts.
 /// </summary>
 [Title( "E.Y.E. NPC" ), Category( "E.Y.E." ), Icon( "smart_toy" )]
@@ -15,8 +17,17 @@ public sealed class EyeNpc : BaseCombatNpc
 	/// <summary>Every E.Y.E. crew this mount gives a faction.</summary>
 	public static readonly string[] Crews = ["eye_federal", "eye_jian", "eye_culter", "eye_bandit", "eye_streum"];
 
-	/// <summary>Attack players. Off makes the NPC friendly to them and hostile to whoever they fight.</summary>
+	/// <summary>
+	/// Attack players. Off makes the NPC friendly to them and hostile to whoever they fight. NPCs of the players'
+	/// crew are friendly to them either way.
+	/// </summary>
 	[Property] public bool HostileToPlayers { get; set; } = true;
+
+	/// <summary>The entity class this NPC was made from, such as "npc_culter_s", for relationship entities that name a class.</summary>
+	[Property] public string ClassName { get; set; }
+
+	/// <summary>Stances from the NPC's own map keys, applied over the crew defaults: faction to disposition code (1 hate, 2 fear, 3 like, 4 neutral).</summary>
+	[Property] public Dictionary<string, int> MapStances { get; set; } = [];
 
 	[Property, Feature( "Sounds" )] public SoundEvent PainSound { get; set; }
 	[Property, Feature( "Sounds" )] public SoundEvent DeathSound { get; set; }
@@ -30,19 +41,46 @@ public sealed class EyeNpc : BaseCombatNpc
 	TimeUntil untilIdleSound = 5;
 	bool hadTarget;
 
-	internal void RestoreStance() => SetupRelationships();
+	/// <summary>Back to the crew defaults and the NPC's own keys, dropping what relationship entities set.</summary>
+	internal void RestoreStance() => ResetRelationships();
+
+	static Disposition? FromCode( int code ) => code switch
+	{
+		1 => Disposition.Hostile, 2 => Disposition.Fearful, 3 => Disposition.Friendly, 4 => Disposition.Neutral, _ => null
+	};
 
 	internal void MapStance( string faction, int code )
 	{
-		if ( code is >= 1 and <= 4 ) SetRelationship( faction, code switch
-		{
-			1 => Disposition.Hostile, 2 => Disposition.Fearful, 3 => Disposition.Friendly, _ => Disposition.Neutral
-		} );
+		if ( FromCode( code ) is { } disposition ) SetRelationship( faction, disposition );
 	}
+
+	/// <summary>The crew a map's "My Crew" (classave) value names; null for the class default.</summary>
+	internal static string CrewFromCode( int code ) => code switch
+	{
+		1 => Factions.Citizen, 2 => "eye_federal", 3 => Factions.Ally, 4 => "eye_jian", 5 => "eye_culter", 6 => "eye_bandit", 7 => "eye_streum", _ => null
+	};
+
+	/// <summary>
+	/// Apply an NPC entity's (or its spawner's) keys: "classave" picks the crew, and "culter", "jian", "federal",
+	/// "streum", "bandit" and "player" set its own stance toward each (10 keeps the default).
+	/// </summary>
+	internal void ApplyMapKeys( Func<string, int, int> key )
+	{
+		if ( CrewFromCode( key( "classave", 0 ) ) is { } crew ) Faction = crew;
+		MapStances.Clear();
+		foreach ( var other in Crews )
+			if ( FromCode( key( other[4..], 10 ) ) is not null ) MapStances[other] = key( other[4..], 10 );
+		if ( FromCode( key( "player", 10 ) ) is not null ) MapStances[Factions.Player] = key( "player", 10 );
+		ResetRelationships();
+	}
+
+	/// <summary>The crew players belong to: point_EYEFaction's choice, Culter by default as in the campaign.</summary>
+	string PlayersCrew => Scene?.GetAllComponents<EyeMapLogic>().FirstOrDefault()?.PlayerFaction == 2 ? "eye_jian" : "eye_culter";
 
 	protected override void SetupRelationships()
 	{
-		var stance = HostileToPlayers ? Disposition.Hostile : Disposition.Friendly;
+		bool friendly = !HostileToPlayers || Faction == Factions.Ally || string.Equals( Faction, PlayersCrew, StringComparison.OrdinalIgnoreCase );
+		var stance = friendly ? Disposition.Friendly : Disposition.Hostile;
 		SetRelationship( Factions.Player, stance );
 		SetRelationship( Factions.Ally, stance );
 		SetRelationship( Factions.Citizen, Disposition.Hostile );
@@ -50,6 +88,12 @@ public sealed class EyeNpc : BaseCombatNpc
 		SetRelationship( Factions.Monster, Disposition.Hostile );
 		foreach ( var crew in Crews )
 			if ( !crew.Equals( Faction, StringComparison.OrdinalIgnoreCase ) ) SetRelationship( crew, Disposition.Hostile );
+		// The players' crew fights alongside them: whoever is hostile to players is hostile to it.
+		if ( !friendly ) SetRelationship( PlayersCrew, Disposition.Hostile );
+		else if ( !string.Equals( Faction, PlayersCrew, StringComparison.OrdinalIgnoreCase ) ) SetRelationship( PlayersCrew, Disposition.Friendly );
+		// A crew sticks together.
+		if ( !string.IsNullOrEmpty( Faction ) ) SetRelationship( Faction, Disposition.Friendly );
+		foreach ( var (faction, code) in MapStances ) MapStance( faction, code );
 	}
 
 	protected override void Think()
@@ -76,6 +120,14 @@ public sealed class EyeNpc : BaseCombatNpc
 	protected override void OnDamaged( IDamageable.DamageEvent damage )
 	{
 		base.OnDamaged( damage );
+		// The engine's NPCs turn on whoever hurts them. A stray shot from a friend (crossfire, a grenade) shouldn't
+		// start a feud inside a crew: keep the faction's stance toward them.
+		var instigator = damage.Instigator;
+		if ( instigator.IsValid() && instigator.Root != GameObject.Root )
+		{
+			ClearRelationship( instigator );
+			if ( GetDisposition( instigator ) != Disposition.Friendly ) SetRelationship( instigator, Disposition.Hostile, 10 );
+		}
 		if ( Health > 0 && sincePain > 0.8f )
 		{
 			Say( PainSound );

@@ -2,7 +2,7 @@ using System;
 
 namespace EyeMount.Loaders;
 
-/// <summary>What a weapon's second fire mode does, switched with Use + Attack2.</summary>
+/// <summary>What a weapon's second fire mode does, switched with Use (E).</summary>
 public enum EyeFireMode
 {
 	/// <summary>No second mode.</summary>
@@ -13,6 +13,11 @@ public enum EyeFireMode
 	Double,
 	/// <summary>The same trigger at another rate, <see cref="WeaponStats.AltInterval"/>, with the second mode's fire sounds.</summary>
 	Rate,
+	/// <summary>
+	/// A mode the game switches without changing the shot: the BK444's second mode only changes the fire mode
+	/// type it sends its client (m_nFireModeType 3 to 5); damage, rate and bullets stay the same.
+	/// </summary>
+	Toggle,
 }
 
 /// <summary>
@@ -52,9 +57,11 @@ internal sealed record WeaponStats( int Clip, float Interval, float Cone, float 
 		["weapon_rotten"] = new( 30, 0.1f, 0.04362f, 115, 135, 1, K( -1.8f, -1.5f, -1.3f, 1.3f ), 3, 8, true ),
 		["weapon_depezador"] = new( 32, 0.7f, 0.05234f, 32, 45, 10, K( -8f, -5.5f, -1.9f, -1.9f ), 1, 3, false ),
 		["weapon_sulfatum"] = new( 500, 0.08f, 0.05234f, 90, 120, 1, K( -2.6f, -2.0f, -1.9f, 1.9f ), 50, 400, true ),
-		["weapon_BK444"] = new( 4, 0.7f, 0.01745f, 212, 255, 1, default, 1, 2, false ),
-		["weapon_BK444_KATANA"] = new( 4, 0.7f, 0.01745f, 212, 255, 1, default, 1, 2, false ),
-		["weapon_dual_BK13"] = new( 40, 0.1f, 0, 70, 103, 1, K( -1.5f, -1.2f, -1.1f, 1.1f ), 2, 6, true, EyeFireMode.Double ),
+		["weapon_BK444"] = new( 4, 0.7f, 0.01745f, 212, 255, 1, default, 1, 2, false, EyeFireMode.Toggle ),
+		["weapon_BK444_KATANA"] = new( 4, 0.7f, 0.01745f, 212, 255, 1, default, 1, 2, false, EyeFireMode.Toggle ),
+		// CWeaponDual_BK13's first mode fires the right gun on primary and the left on secondary; its second
+		// fires both on primary, at 0.09 s.
+		["weapon_dual_BK13"] = new( 40, 0.1f, 0, 70, 103, 1, K( -1.5f, -1.2f, -1.1f, 1.1f ), 2, 6, true, EyeFireMode.Double, 0.09f ),
 		// The single BK13 (clip 20 in its script) and the pistol-and-blade pairs have no fire code of their own in
 		// server.dll; the mount gives them the dual BK13's (and the BK444's) values, firing one gun.
 		["weapon_BK13"] = new( 20, 0.1f, 0, 70, 103, 1, K( -1.5f, -1.2f, -1.1f, 1.1f ), 2, 6, false ),
@@ -79,6 +86,9 @@ internal sealed record WeaponStats( int Clip, float Interval, float Cone, float 
 		["weapon_FKO_Black"] = new( 13, 0.18f, 0.0349f, 105, 124, 1, K( -3.2f, -3f, -1.8f, 1.8f ), 1, 3, false ),
 		["weapon_Betty_Boom"] = new( 2, 0.25f, 0.06976f, 44, 66, 6, K( -18f, -15f, -7f, 7f ), 1, 2, false, EyeFireMode.Double ),
 	};
+
+	/// <summary>Weapons with a gun in each hand, fired with Attack1 and Attack2.</summary>
+	public static bool HasOffhandGun( string className ) => string.Equals( className, "weapon_dual_BK13", StringComparison.OrdinalIgnoreCase );
 
 	public static WeaponStats Find( string className ) => className is not null && Table.TryGetValue( className, out var stats ) ? stats : null;
 

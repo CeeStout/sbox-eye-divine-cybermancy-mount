@@ -39,6 +39,41 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 	string MapName => System.IO.Path.GetFileNameWithoutExtension( file );
 
 	/// <summary>
+	/// The game's own map picture (materials/vgui/maps/menu_thumb_{map}.vmt, a 128x128 image its menus show).
+	/// Maps without one borrow their location's: tm_ and cm_cu_ maps share the br_ map's, cm_ maps the cc_ map's.
+	/// </summary>
+	protected override Texture GetThumbnail()
+	{
+		if ( Host?.Materials is not { } factory ) return null;
+		var name = MapName.ToLowerInvariant();
+		if ( name.StartsWith( "zx" ) ) name = name[2..];
+		var candidates = new List<string> { name };
+		foreach ( var prefix in new[] { "tm_", "cm_cu_", "br_" } )
+			if ( name.StartsWith( prefix ) ) candidates.Add( "br_" + name[prefix.Length..] );
+		if ( name.StartsWith( "cm_" ) ) candidates.Add( "cc_" + name[3..] );
+		foreach ( var candidate in candidates )
+		{
+			var (_, texture) = factory.BaseTexture( $"vgui/maps/menu_thumb_{candidate}" );
+			if ( texture is { IsError: false } ) return texture;
+		}
+		return ShippedThumbnail();
+	}
+
+	/// <summary>
+	/// For maps the game has no menu picture for (cc_point's material names a texture it doesn't ship), the
+	/// picture s&amp;box's mount_generatethumb took, kept in the repository in the official mounts' layout
+	/// (Mounts/eye/thumbs/maps/). Official mounts get those compiled; this build copies them into the mount's
+	/// Assets folder, which s&amp;box mounts for an installed mount.
+	/// </summary>
+	Texture ShippedThumbnail()
+	{
+		var file = $"eye_thumbs/{RelativePath}.png";
+		if ( !FileSystem.Mounted.FileExists( file ) ) return null;
+		var texture = Texture.Load( FileSystem.Mounted, file );
+		return texture is { IsError: false } ? texture : null;
+	}
+
+	/// <summary>
 	/// Prefix for the models, materials and textures built for this map. They live only in memory, so they're
 	/// named outside mount:// on purpose: the engine resolves a mount:// name by asking the mount's file table
 	/// first, which doesn't have them, and warns once per resource when the scene is deserialized.

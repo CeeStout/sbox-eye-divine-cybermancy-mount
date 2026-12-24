@@ -141,6 +141,14 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 			}
 			w.AimZoom = SightZoom( view );
 			w.SecondaryDelay = WeaponHandling.Melee.Delay;
+			// E.Y.E.'s blades parry on the second button; the dual BK13 fires its left gun there.
+			w.CanBlock = melee && view.First( "ACT_VM_PARADECENTER1" ) is not null;
+			if ( !melee && WeaponStats.HasOffhandGun( script.ClassName ) )
+			{
+				w.OffhandGun = true;
+				w.SecondaryDelay = w.PrimaryDelay;
+				w.SecondaryAutomatic = w.PrimaryAutomatic;
+			}
 			w.Ballistics = new BaseCombatWeapon.BallisticConfig
 			{
 				Damage = stats is { DamageMax: > 0 } ? stats.Damage : handling.Damage,
@@ -317,6 +325,16 @@ internal sealed class WeaponPartLoader( WeaponDefinition weapon, bool viewModel 
 				part.MissSequences = Names( table.ByActivity( "ACT_VM_MISSCENTER" ).Concat( table.ByActivity( "ACT_VM_MISSLEFT" ) ).Concat( table.ByActivity( "ACT_VM_MISSRIGHT" ) ) );
 				part.RecoilSequences = new[] { "ACT_VM_RECOIL1", "ACT_VM_RECOIL2", "ACT_VM_RECOIL3" }.Select( a => table.First( a )?.Name ).Where( n => n is not null ).ToList();
 				part.AltFireSequence = table.First( "ACT_VM_SECONDARYATTACK" )?.Name;
+				part.BlockSequence = table.First( "ACT_VM_PARADECENTER1" )?.Name;
+				part.CrouchBlockSequence = table.First( "ACT_VM_CROUCH_PARADE" )?.Name;
+				// A second muzzle marks a gun in each hand: its secondary attack is the left gun, ACT_VM_AUTO both.
+				if ( model.Attachments?.All?.FirstOrDefault( a => a.Name.Equals( "muzzledual", StringComparison.OrdinalIgnoreCase ) ) is { } dual )
+				{
+					part.OffhandMuzzleAttachment = dual.Name;
+					part.OffhandFireSequence = part.AltFireSequence;
+					part.BothFireSequence = table.First( "ACT_VM_AUTO" )?.Name;
+					part.AltFireSequence = null;
+				}
 				part.AutoplayTracks = SequenceTable.AutoplayTracks( Host, path );
 
 				// Sight levels in the order WeaponPrefabLoader.SightZoom gives them; E.Y.E.'s models name them alike.
@@ -410,6 +428,7 @@ internal sealed class NpcPrefabLoader( NpcDefinition npc ) : EntityPrefabLoader
 			var self = root.AddComponent<EyeNpc>();
 			self.DisplayName = npc.Title;
 			self.Faction = npc.Crew;
+			self.ClassName = npc.Class.Name.ToLowerInvariant();
 			self.Renderer = renderer;
 			self.EyeHeight = mdl.EyePosition.z > 8 ? mdl.EyePosition.z : hull.Size.z * 0.9f;
 			self.Health = Host.Skill.TryGetValue( $"sk_{shortName}_health", out var health ) && health > 0 ? health : 100f;

@@ -56,8 +56,21 @@ public sealed class EyeViewModel : BaseWeaponModel
 	[Property, Feature( "Sprint" )] public string LoweredIdleSequence { get; set; }
 	[Property, Feature( "Sprint" )] public string RaiseSequence { get; set; }
 
-	/// <summary>The shot in the second fire mode (ACT_VM_SECONDARYATTACK): both barrels, both guns, the high-speed burst.</summary>
+	/// <summary>The shot in the second fire mode (ACT_VM_SECONDARYATTACK): both barrels, the high-speed burst.</summary>
 	[Property] public string AltFireSequence { get; set; }
+
+	/// <summary>A two-gun weapon's left gun firing (the dual BK13's ACT_VM_SECONDARYATTACK).</summary>
+	[Property, Feature( "Offhand" )] public string OffhandFireSequence { get; set; }
+
+	/// <summary>Both guns firing at once (the dual BK13's ACT_VM_AUTO).</summary>
+	[Property, Feature( "Offhand" )] public string BothFireSequence { get; set; }
+
+	/// <summary>The left gun's muzzle attachment.</summary>
+	[Property, Feature( "Offhand" )] public string OffhandMuzzleAttachment { get; set; }
+
+	/// <summary>The blade raised to block (ACT_VM_PARADECENTER1), and crouched (ACT_VM_CROUCH_PARADE).</summary>
+	[Property, Feature( "Melee" )] public string BlockSequence { get; set; }
+	[Property, Feature( "Melee" )] public string CrouchBlockSequence { get; set; }
 
 	/// <summary>Autoplay layers, added to whatever sequence plays.</summary>
 	[Property, Feature( "Sights" )] public List<EyeBoneTrack> AutoplayTracks { get; set; } = [];
@@ -73,6 +86,8 @@ public sealed class EyeViewModel : BaseWeaponModel
 	float lastCycle;
 	int aim;
 	bool lowered;
+	bool blocking;
+	GameObject mainMuzzle, offhandMuzzle;
 
 	static string At( List<string> list, int index ) => list is not null && index >= 0 && index < list.Count && !string.IsNullOrEmpty( list[index] ) ? list[index] : null;
 
@@ -101,11 +116,30 @@ public sealed class EyeViewModel : BaseWeaponModel
 		else Play( CurrentIdle, loop: true );
 	}
 
+	/// <summary>Raise the blade and hold it there, or lower it back to idle.</summary>
+	public void SetBlock( bool block, bool crouched )
+	{
+		if ( block == blocking ) return;
+		blocking = block;
+		var sequence = crouched && !string.IsNullOrEmpty( CrouchBlockSequence ) ? CrouchBlockSequence : BlockSequence;
+		if ( block && !string.IsNullOrEmpty( sequence ) ) Play( sequence, loop: false ); // holds its last frame
+		else if ( !block ) Play( CurrentIdle, loop: true );
+	}
+
+	/// <summary>Make the muzzle effects and tracers come from the left gun, or back from the right.</summary>
+	public void SelectMuzzle( bool offhand )
+	{
+		ResolveMuzzle();
+		var muzzle = offhand && offhandMuzzle.IsValid() ? offhandMuzzle : mainMuzzle;
+		if ( muzzle.IsValid() ) MuzzleGameObject = muzzle;
+	}
+
 	public override void OnDeploy()
 	{
 		base.OnDeploy();
 		aim = 0;
 		lowered = false;
+		blocking = false;
 		PlayOnce( DrawSequence );
 	}
 
@@ -118,11 +152,25 @@ public sealed class EyeViewModel : BaseWeaponModel
 			PlayOnce( Pick( swings ) );
 			return;
 		}
-		ResolveMuzzle();
+		var hand = weapon?.ShotHand ?? EyeHand.Main;
+		SelectMuzzle( hand == EyeHand.Offhand );
 		base.OnAttack( hitPoint, origin );
+		if ( hand == EyeHand.Both && offhandMuzzle.IsValid() )
+		{
+			// The left gun's flash and brass as well.
+			MuzzleGameObject = offhandMuzzle;
+			base.OnAttack( hitPoint, origin );
+			MuzzleGameObject = mainMuzzle;
+		}
 
-		string sequence = null;
-		if ( weapon is { AltMode: true } && !string.IsNullOrEmpty( AltFireSequence ) ) sequence = AltFireSequence;
+		string sequence = hand switch
+		{
+			EyeHand.Offhand => OffhandFireSequence,
+			EyeHand.Both => BothFireSequence,
+			_ => null,
+		};
+		if ( string.IsNullOrEmpty( sequence ) ) sequence = null;
+		if ( sequence is null && hand != EyeHand.Offhand && weapon is { AltMode: true } && !string.IsNullOrEmpty( AltFireSequence ) ) sequence = AltFireSequence;
 		if ( sequence is null && aim > 0 ) sequence = At( AimFireSequences, aim - 1 );
 		if ( sequence is null && weapon is { ShotsFired: > 0 } && RecoilSequences.Count > 0 )
 			sequence = RecoilSequences[Math.Min( weapon.ShotsFired - 1, RecoilSequences.Count - 1 )];
@@ -248,8 +296,10 @@ public sealed class EyeViewModel : BaseWeaponModel
 
 	void ResolveMuzzle()
 	{
-		if ( MuzzleGameObject.IsValid() || !Renderer.IsValid() || string.IsNullOrEmpty( MuzzleAttachment ) ) return;
-		MuzzleGameObject = Renderer.GetAttachmentObject( MuzzleAttachment );
+		if ( !Renderer.IsValid() ) return;
+		if ( !mainMuzzle.IsValid() && !string.IsNullOrEmpty( MuzzleAttachment ) ) mainMuzzle = Renderer.GetAttachmentObject( MuzzleAttachment );
+		if ( !offhandMuzzle.IsValid() && !string.IsNullOrEmpty( OffhandMuzzleAttachment ) ) offhandMuzzle = Renderer.GetAttachmentObject( OffhandMuzzleAttachment );
+		if ( !MuzzleGameObject.IsValid() ) MuzzleGameObject = mainMuzzle;
 	}
 
 	static string Pick( List<string> names ) => names is { Count: > 0 } ? names[Random.Shared.Next( names.Count )] : null;

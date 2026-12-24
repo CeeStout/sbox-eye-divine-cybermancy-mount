@@ -98,17 +98,31 @@ some mission signals work in compatible scenes. For NPC dialogue use **Use** to 
 Clip size, rate of fire, bullet cone, pellets, damage and view kick come from E.Y.E.'s weapon code. Its damage
 is divided by 10 to fit s&box's 100-health scale (a mount choice). Shotguns fire one pellet volley per pull.
 
-- **Attack2** steps through the weapon's sights: iron sight, then each scope zoom, then back to the hip.
-  Aiming narrows the spread to half. The zoom amounts (0.8, 0.5 and 0.25 of the normal field of view) are
-  mount defaults.
-- **Use + Attack2** switches fire mode on weapons that have two. The FKO KA93, S6000 and Motra switch to single
-  shots. The Betty Boom fires both barrels and the dual BK13 both pistols. The Croon HS010 switches to its
-  high-speed mode (0.04 s instead of 0.05 s). The Caw Hammer's default mode fires every 0.2 s on its fire loop;
-  its second mode waits for the pump (0.4 s) and fires single-shot sounds.
+The controls follow E.Y.E.'s:
+
+- **Attack2** aims guns, stepping through the weapon's sights: iron sight, then each scope zoom, then back to
+  the hip. Aiming narrows the spread to half. The zoom amounts (0.8, 0.5 and 0.25 of the normal field of view)
+  are mount defaults.
+- **Use (E)** switches fire mode on weapons that have two, as the game's mode key does. It still uses doors and
+  buttons when one is under the crosshair.
+  - The FKO KA93, S6000 and Motra switch to single shots.
+  - The Betty Boom fires both barrels.
+  - The Croon HS010 switches to its high-speed mode (0.04 s instead of 0.05 s).
+  - The Caw Hammer's default mode fires every 0.2 s on its fire loop; its second mode waits for the pump
+    (0.4 s) and plays single-shot sounds.
+  - The dual BK13 fires both pistols on Attack1, at 0.09 s.
+  - The 444 Bear Killer switches modes, but in the game's code its second mode changes only a value it sends
+    to its client (its fire mode type); damage, rate and bullets are the same, so its shots don't change here.
+- **Dual BK13:** Attack1 fires the right pistol and Attack2 the left, from the same magazine.
+- **Blades** (katana, katanas, Damocles, Arrancadora): Attack1 swings; holding **Attack2** raises the blade to
+  block (the game's parade animation). A blocked hit from the front lands at a quarter of its damage, and one
+  in the first 0.25 s of the block is parried outright. Blasts and falls aren't blocked. These amounts are
+  mount defaults; they apply to players and other damageables that publish s&box's damage events, as the
+  Sandbox player does.
+- **Pistol and blade pairs:** Attack2 swings the blade.
 - The Caw Hammer and Croon HS010 play their looping fire sounds while the trigger is held, ending with a tail.
 - Sights show their animated reticles (the models' autoplay layers).
 - Sprinting lowers the gun, and reloads and other view-model animations play their own sounds.
-- On blade combinations (pistol and katana), Attack2 swings the blade.
 
 Check the [entity inventory](docs/ENTITIES.md) before relying on a particular class. The mount provides
 partial Source behavior. It does not supply a campaign, save system, economy or hacking. Map console commands

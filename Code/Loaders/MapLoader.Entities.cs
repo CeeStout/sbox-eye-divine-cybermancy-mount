@@ -159,7 +159,7 @@ internal sealed partial class MapLoader
 				switch ( classname )
 				{
 					case "info_player_start" or "info_player_deathmatch" or "info_player_teamspawn" or "info_player_combine" or "info_player_rebel"
-						or "info_player_terrorist" or "info_player_counterterrorist" or "info_spawn_streum":
+						or "info_player_terrorist" or "info_player_counterterrorist":
 						AddSpawnPoint( parent, entity );
 						break;
 					case "point_spotlight" or "light_dynamic":

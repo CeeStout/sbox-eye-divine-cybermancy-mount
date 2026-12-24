@@ -161,7 +161,11 @@ public sealed partial class EyeMapEntity : Component, Component.ITriggerListener
 			if ( prefab.IsValid() )
 			{
 				actor = prefab.Clone( WorldTransform );
-				if ( actor.GetComponent<EyeNpc>() is { } npc ) npc.MapSource = this;
+				if ( actor.GetComponent<EyeNpc>() is { } npc )
+				{
+					npc.MapSource = this;
+					SetUpNpc( npc, this );
+				}
 			}
 		}
 		if ( disabled ) { SetVisible( false ); return; }
