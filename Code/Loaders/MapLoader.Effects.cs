@@ -299,8 +299,9 @@ internal sealed partial class MapLoader
 			if ( face.EdgeCount < 3 || face.Plane >= bsp.Planes.Length ) continue;
 			if ( (bsp.TexInfo[face.TexInfo].Flags & (BspFile.SurfSky | BspFile.SurfSky2D | BspFile.SurfNoDraw | BspFile.SurfTrigger)) != 0 ) continue;
 			var plane = bsp.Planes[face.Plane];
-			var normal = face.Side ? -plane.Normal : plane.Normal;
-			float dist = face.Side ? -plane.Distance : plane.Distance;
+			// The plane number already names the plane facing the face's front (see WorldGeometry.FaceNormal).
+			var normal = plane.Normal;
+			float dist = plane.Distance;
 			float d = Vector3.Dot( normal, point ) - dist;
 			// Decals sit on the front of a surface.
 			if ( d < -1 || d >= bestDistance ) continue;

@@ -108,11 +108,12 @@ internal sealed class WorldGeometry
 		return batch;
 	}
 
-	Vector3 FaceNormal( in BspFace face )
-	{
-		var n = bsp.Planes[face.Plane].Normal;
-		return face.Side ? -n : n;
-	}
+	/// <summary>
+	/// Source stores a face's plane number unmasked: it already names the plane of the pair that faces the
+	/// face's front, and Side only repeats its low bit. Flipping by Side, as in Quake's format, turns
+	/// every face on an odd plane around, and its back is culled.
+	/// </summary>
+	Vector3 FaceNormal( in BspFace face ) => bsp.Planes[face.Plane].Normal;
 
 	static Vector4 Tangent( in BspTexInfo info, Vector3 normal )
 	{
