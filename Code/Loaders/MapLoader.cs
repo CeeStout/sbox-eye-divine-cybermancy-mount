@@ -136,6 +136,7 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 			AddSkybox3D( world, entities, sky );
 			stats.Phase( "entities", timer );
 			BuildAmbient( world );
+			AddTonemapping( world );
 			logic.InitialLights = world.GetComponentsInChildren<Light>( true )
 				.Where( light => light.Enabled && light is PointLight or SpotLight ).ToList();
 			stats.Phase( "ambient", timer );
@@ -341,26 +342,51 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 
 	/// <summary>
 	/// The material for a brush surface. Lightmapped surfaces get a copy of the shared material that shows the
-	/// baked light instead of real-time lighting: the lightmap page is a Mod2X detail texture on the second UV set.
+	/// baked light: it emits its own colour times the lightmap page, on the second UV set. Its occlusion is black,
+	/// which takes away the scene's ambient light and probes (the lightmap has both) but leaves the lights that
+	/// aren't baked: flashlights, muzzle flashes and the map's switchable lights reach the world as they should.
 	/// </summary>
 	Material SurfaceMaterial( string name, int page )
 	{
 		if ( surfaceMaterials.TryGetValue( (name, page), out var cached ) ) return cached;
 		var baseMaterial = materials.LoadMaterial( name );
 		var material = baseMaterial;
-		if ( page >= 0 && page < atlas.Textures.Count && baseMaterial is not null )
+		var vmt = materials.GetVmt( name );
+		bool glows = vmt is not null && vmt.GetBool( "$selfillum" );
+		var kind = vmt is null ? ShaderClass.Unsupported : MaterialFactory.Classify( vmt.Shader );
+		// Screens, signs and glowing additive surfaces aren't lit at all, though the compiler gave them lightmaps.
+		bool ownLight = kind == ShaderClass.Unlit || glows && vmt.GetBool( "$additive" );
+		if ( page >= 0 && page < atlas.Textures.Count && baseMaterial is not null && !ownLight )
 		{
 			material = baseMaterial.CreateCopy( $"{RuntimePath}/{name}_lm{page}" );
 			material.SetFeature( "F_SECONDARY_UV", 1 );
-			material.SetFeature( "F_DETAIL_TEXTURE", 1 );
-			material.SetFeature( "F_UNLIT", 1 );
-			material.Set( "Detail", atlas.Textures[page] );
-			material.Set( "DetailBlendToFull", 1f );
-			material.Set( "DetailBlendFactor", 1f );
-			material.Set( "DetailTexCoordScale", Vector2.One );
-			material.Set( "DetailTexCoordOffset", Vector2.Zero );
-			material.Set( "DetailTexCoordRotation", 0f );
-			material.Set( "UseSecondaryUvForDetailTexture", true );
+			if ( kind == ShaderClass.Lit && !glows )
+			{
+				material.SetFeature( "F_DETAIL_TEXTURE", 0 );
+				material.SetFeature( "F_SELF_ILLUM", 1 );
+				material.Set( "SelfIllumMask", atlas.Textures[page] );
+				material.Set( "SelfIllumBrightness", MathF.Log2( LightmapAtlas.Mod2X ) );
+				material.Set( "SelfIllumScale", 1f );
+				material.Set( "SelfIllumAlbedoFactor", 1f );
+				material.Set( "UseSecondaryUvForSelfIllum", true );
+				material.Set( "AmbientOcclusion", Texture.Black );
+				// Matte: the lightmap has no reflections, and Source added none from its lights.
+				material.Set( "RoughnessScaleFactor", 0f );
+			}
+			else
+			{
+				// Self-illuminated surfaces and water already use the emission: the page is a Mod2X detail
+				// texture over an unlit copy instead.
+				material.SetFeature( "F_DETAIL_TEXTURE", 1 );
+				material.SetFeature( "F_UNLIT", 1 );
+				material.Set( "Detail", atlas.Textures[page] );
+				material.Set( "DetailBlendToFull", 1f );
+				material.Set( "DetailBlendFactor", 1f );
+				material.Set( "DetailTexCoordScale", Vector2.One );
+				material.Set( "DetailTexCoordOffset", Vector2.Zero );
+				material.Set( "DetailTexCoordRotation", 0f );
+				material.Set( "UseSecondaryUvForDetailTexture", true );
+			}
 			keepAlive.Add( material );
 		}
 		surfaceMaterials[(name, page)] = material;
@@ -385,15 +411,26 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 
 	void BuildWorldCollision( GameObject world )
 	{
-		var builder = Model.Builder.WithName( $"{RuntimePath}/world_collision.vmdl" );
-		int hulls = 0;
+		var hulls = new Dictionary<BrushCollision.Barrier, List<List<Vector3>>>();
 		foreach ( int brush in BrushCollision.ModelBrushes( bsp, 0 ) )
 		{
-			if ( (bsp.Brushes[brush].Contents & BrushCollision.Blocking) == 0 ) continue;
+			var barrier = BrushCollision.BarrierOf( bsp.Brushes[brush].Contents );
+			if ( barrier == BrushCollision.Barrier.None ) continue;
 			var points = BrushCollision.Hull( bsp, brush );
 			if ( points is null ) continue;
-			builder.AddCollisionHull( points );
-			hulls++;
+			if ( barrier == BrushCollision.Barrier.NpcClip )
+			{
+				// NPCs walk on the navigation mesh, so a brush only they mind is a hole in it.
+				var (box, rotation) = BrushCollision.FittedBox( bsp, brush, points );
+				var clip = new GameObject( world, true, "npc clip" );
+				clip.WorldRotation = rotation;
+				var area = clip.Components.Create<NavMeshArea>();
+				area.IsBlocker = true;
+				area.SceneVolume = new Sandbox.Volumes.SceneVolume { Type = Sandbox.Volumes.SceneVolume.VolumeTypes.Box, Box = box };
+				continue;
+			}
+			if ( !hulls.TryGetValue( barrier, out var list ) ) hulls[barrier] = list = [];
+			list.Add( points );
 		}
 
 		var vertices = new List<Vector3>();
@@ -404,17 +441,24 @@ internal sealed partial class MapLoader : SceneLoader<EyeGameMount>
 			if ( bsp.Faces[f].DispInfo < 0 ) continue;
 			WorldGeometry.DisplacementCollision( bsp, f, vertices, indices );
 		}
-		if ( indices.Count >= 3 ) builder.AddCollisionMesh( vertices, indices );
-		if ( hulls == 0 && indices.Count < 3 ) return;
+		if ( indices.Count >= 3 ) hulls.TryAdd( BrushCollision.Barrier.Solid, [] );
 
-		var model = builder.Create();
-		keepAlive.Add( model );
-		var go = new GameObject( world, true, "world collision" );
-		go.Tags.Add( "world" );
-		var collider = go.Components.Create<ModelCollider>();
-		collider.Static = true;
-		collider.Model = model;
-		stats.CollisionHulls = hulls;
+		// One collider per kind of brush: tags belong to the whole object.
+		foreach ( var (barrier, list) in hulls )
+		{
+			var builder = Model.Builder.WithName( $"{RuntimePath}/world_collision_{barrier.ToString().ToLowerInvariant()}.vmdl" );
+			foreach ( var points in list ) builder.AddCollisionHull( points );
+			if ( barrier == BrushCollision.Barrier.Solid && indices.Count >= 3 ) builder.AddCollisionMesh( vertices, indices );
+			var model = builder.Create();
+			keepAlive.Add( model );
+			var go = new GameObject( world, true, barrier == BrushCollision.Barrier.Solid ? "world collision" : $"world collision ({barrier.ToString().ToLowerInvariant()})" );
+			go.Tags.Add( "world" );
+			go.Tags.Add( BrushCollision.Tags( barrier ) );
+			var collider = go.Components.Create<ModelCollider>();
+			collider.Static = true;
+			collider.Model = model;
+			stats.CollisionHulls += list.Count;
+		}
 		stats.CollisionTriangles = indices.Count / 3;
 	}
 }

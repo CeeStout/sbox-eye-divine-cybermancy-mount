@@ -221,17 +221,7 @@ internal sealed class WorldGeometry
 			}
 		}
 
-		// Triangles in the alternating pattern Source tessellates displacements with.
-		var tris = new List<(int, int, int)>( (n - 1) * (n - 1) * 2 );
-		for ( int row = 0; row < n - 1; row++ )
-		{
-			for ( int col = 0; col < n - 1; col++ )
-			{
-				int a = row * n + col, b = a + 1, d = a + n, e = d + 1;
-				if ( (a % 2) == 1 ) { tris.Add( (a, d, b) ); tris.Add( (b, d, e) ); }
-				else { tris.Add( (a, d, e) ); tris.Add( (a, e, b) ); }
-			}
-		}
+		var tris = Tessellate( n );
 
 		// Smooth normals from the displaced surface, oriented to the base face's front.
 		var normals = new Vector3[n * n];
@@ -277,7 +267,7 @@ internal sealed class WorldGeometry
 		var face = bsp.Faces[faceIndex];
 		if ( face.DispInfo < 0 || face.DispInfo >= bsp.DispInfos.Length ) return;
 		var disp = bsp.DispInfos[face.DispInfo];
-		// CONTENTS_SOLID unset with no-physics flags would make it non-solid; most are solid.
+		if ( !disp.Solid ) return;
 		var corners = bsp.FaceVertices( face );
 		if ( corners.Length != 4 || disp.Power < 1 || disp.Power > 4 ) return;
 		int n = (1 << disp.Power) + 1;
@@ -301,14 +291,31 @@ internal sealed class WorldGeometry
 				vertices.Add( Vector3.Lerp( left, right, col / (float)(n - 1) ) + dv.Offset * dv.Distance );
 			}
 		}
+		// Collision meshes only stop what comes at their front, so the triangles are wound, and split, as they're drawn.
+		var across = corners[(start + 3) % 4] - corners[start];
+		var along = corners[(start + 1) % 4] - corners[start];
+		bool flip = Vector3.Dot( Vector3.Cross( along, across ), bsp.Planes[face.Plane].Normal ) < 0;
+		foreach ( var (a, b, d) in Tessellate( n ) )
+		{
+			indices.Add( baseIndex + a );
+			indices.Add( baseIndex + (flip ? d : b) );
+			indices.Add( baseIndex + (flip ? b : d) );
+		}
+	}
+
+	/// <summary>A displacement grid's triangles, in the alternating pattern Source tessellates them with.</summary>
+	static List<(int A, int B, int C)> Tessellate( int n )
+	{
+		var tris = new List<(int, int, int)>( (n - 1) * (n - 1) * 2 );
 		for ( int row = 0; row < n - 1; row++ )
 		{
 			for ( int col = 0; col < n - 1; col++ )
 			{
-				int a = baseIndex + row * n + col, b = a + 1, d = a + n, e = d + 1;
-				indices.Add( a ); indices.Add( d ); indices.Add( e );
-				indices.Add( a ); indices.Add( e ); indices.Add( b );
+				int a = row * n + col, b = a + 1, d = a + n, e = d + 1;
+				if ( (a % 2) == 1 ) { tris.Add( (a, d, b) ); tris.Add( (b, d, e) ); }
+				else { tris.Add( (a, d, e) ); tris.Add( (a, e, b) ); }
 			}
 		}
+		return tris;
 	}
 }

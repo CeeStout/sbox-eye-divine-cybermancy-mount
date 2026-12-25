@@ -29,7 +29,7 @@ The 161 map entity classes and how far each is supported are listed in [docs/ENT
 s&box loads every mount in its `mounts` folder when it starts, so no editor is needed.
 
 1. Download `sbox-eye-divine-cybermancy-mount-<version>.zip` from
-   [Releases](https://github.com/cstout816/sbox-eye-divine-cybermancy-mount/releases) and extract it.
+   [Releases](https://github.com/CeeStout/sbox-eye-divine-cybermancy-mount/releases) and extract it.
 2. Close s&box, then run `Install.bat`. It finds your s&box install through Steam and copies the `EYE` folder
    into `<s&box>\mounts\`. If your s&box folder isn't found, pass it: `Install.bat "D:\SteamLibrary\steamapps\common\sbox"`.
 
@@ -107,26 +107,39 @@ is divided by 10 to fit s&box's 100-health scale (a mount choice). Shotguns fire
 The controls follow E.Y.E.'s:
 
 - **Attack2** aims guns, stepping through the weapon's sights: iron sight, then each scope zoom, then back to
-  the hip. Aiming narrows the spread to half. The zoom amounts (0.8, 0.5 and 0.25 of the normal field of view)
+  the hip. The zoom amounts (0.8, 0.5 and 0.25 of the normal field of view)
   are mount defaults.
 - **Use (E)** switches fire mode on weapons that have two, as the game's mode key does. It still uses doors and
   buttons when one is under the crosshair.
   - The FKO KA93, S6000 and Motra switch to single shots.
   - The Betty Boom fires both barrels.
-  - The Croon HS010 switches to its high-speed mode (0.04 s instead of 0.05 s).
+  - The CROON HS-10 switches to its high-speed mode: two rounds every 0.04 s instead of one every 0.05 s.
   - The Caw Hammer's default mode fires every 0.2 s on its fire loop; its second mode waits for the pump
     (0.4 s) and plays single-shot sounds.
   - The dual BK13 fires both pistols on Attack1, at 0.09 s.
   - The 444 Bear Killer switches modes, but in the game's code its second mode changes only a value it sends
     to its client (its fire mode type); damage, rate and bullets are the same, so its shots don't change here.
+- **Spread** follows each gun's own values in the game: by stance (standing, crouched, walking, running, in the
+  air), growing with each shot and settling again, and narrower down the sights.
+- **Explosives:** the Excidium's bolts explode on what they hit. The Spiculum's grenades explode on people and
+  stick to everything else, going off when somebody comes near (you included) or when shot. The Arrancadora's
+  blow explodes too; its blast radius is a mount default. The TRK fires a bullet, in the game's code as here.
+- **Inventory tabs** follow Half-Life 2's, as the Sandbox game's own weapons do:
+  - **1, melee:** Katana (the pair), Damocles, Arrancadora
+  - **2, pistols:** Black Crow, Dual BK13, GCTG 222, 444 Bear Killer and the three pistol and blade pairs
+  - **3, automatics:** CROON HS-10, Motra, Rotten Mound, KA93, S6000, Sulfatum
+  - **4, shotguns and precision rifles:** Depezador, Caw Hammer, Betty Boom, Bosco, Hunting Machine, TRK
+  - **5, explosives:** Spiculum Ovum, Excidium
 - **Dual BK13:** Attack1 fires the right pistol and Attack2 the left, from the same magazine.
-- **Blades** (katana, katanas, Damocles, Arrancadora): Attack1 swings; holding **Attack2** raises the blade to
-  block (the game's parade animation). A blocked hit from the front lands at a quarter of its damage, and one
+- **Blades** (Katana, Damocles, Arrancadora): a tap of Attack1 swings. Holding **Attack1** draws
+  the blade back and letting go strikes: once it is ready (0.66 s for the Katana, 0.9 s for the Damocles and
+  Arrancadora, with a sound) the blow does double damage, as in the game's code. Attack2 calls a charge off.
+  Holding **Attack2** raises the blade to block (the game's parade animation). A blocked hit from the front lands at a quarter of its damage, and one
   in the first 0.25 s of the block is parried outright. Blasts and falls aren't blocked. These amounts are
   mount defaults; they apply to players and other damageables that publish s&box's damage events, as the
   Sandbox player does.
 - **Pistol and blade pairs:** Attack2 swings the blade.
-- The Caw Hammer and Croon HS010 play their looping fire sounds while the trigger is held, ending with a tail.
+- The Caw Hammer and CROON HS-10 play their looping fire sounds while the trigger is held, ending with a tail.
 - Sights show their animated reticles (the models' autoplay layers).
 - Sprinting lowers the gun, and reloads and other view-model animations play their own sounds.
 - An empty magazine reloads by itself once the last shot is done, as in Source, and aiming or sprinting
@@ -151,17 +164,16 @@ sustained fire doesn't pin it down). The game's `sk_npc_*` hit group scales are
 all 1, so the mount adds no multiplier of its own.
 
 Check the [entity inventory](docs/ENTITIES.md) before relying on a particular class. The mount provides
-partial Source behavior. It does not supply a campaign, save system, economy or hacking. Map console commands
+partial Source behavior. It does not supply a campaign, save system or economy, nor the hacking minigame:
+using a hacking point hacks it at once. Map console commands
 are ignored. Effects are approximations and some English localization keys have no usable text.
 
 ## Known issues
 
 - **Fog, sky or lighting look different from the game in Sandbox.** The Sandbox game's own environment system
-  (time of day and weather) runs on every map. It writes its own fog into the map's fog: on cc_purge the fog
-  became light blue from -400 to 24000 units instead of the map's dark grey from -300 to 2500. By default it
-  also treats a map's lights as lamps and switches them off in daytime. With that system disabled, each map
-  keeps its own fog and lights. Weather and time-of-day addons do the same. The mount's ambient probes still
-  light a map dimly when its lights are off.
+  (time of day and weather) runs on every map. Left alone it now keeps a map's fog, but changing the time or
+  weather, or an addon that does, can replace the map's fog and switch its lights off in daytime. The mount's
+  ambient probes still light a map when its lights are off.
 - **Ragdolls or gore behave oddly.** Ragdoll and gore addons take over the mount's ragdolls. Try without them.
 
 ## Troubleshooting

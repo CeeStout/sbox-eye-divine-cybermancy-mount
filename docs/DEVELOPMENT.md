@@ -68,7 +68,16 @@ class (lit, unlit, sky, water, refract, decal, unsupported). Normal maps are rep
 derived from phong/envmap settings in the layout the standard shader reads. Unsupported shaders are recorded
 as fallbacks.
 
+- **Ambient light**: the engine lights a material from `LightProbeVolume`s only when it has the `NeedsLightProbe`
+  attribute, which compiled materials carry and `Material.Create` doesn't set. `MaterialLoader` sets it.
+- **Dark metal** (`DarkAlbedo`): where a phong or envmap mask is black Source adds no reflection, but the standard
+  shader always reflects 4%, which turns a nearly black gun flat grey. Those texels are made metallic: through the
+  colour's alpha, or through `MetalnessMap` on alpha-tested materials, whose alpha is the cutout.
+- **Screens and holograms** (`UnlitTwoTexture`) emit the product of their two textures, each with its own scroll.
+
 ### Models
+- **Broken normals**: `ModelLoader.RepairNormals` points normals the way their surface faces on meshes where more
+  than a tenth contradict it. Over half of the Depezador's do.
 - **Bones are added to `ModelBuilder` in model space** whenever the model has meshes: those transforms are
   the skinning bind pose. A mesh-less skeleton (animation library) takes parent-local transforms.
 - **The bind pose is the default sequence's first frame** (`MdlFile.DrawnPose`), with the vertices skinned
@@ -116,9 +125,14 @@ as fallbacks.
   alternating diagonals. Everything is batched per material and lightmap page into 2048-unit chunks (one
   `ModelRenderer` each).
 - **Lightmaps**: HDR samples (`ColorRGBExp32`) are packed into 2048² RGBA16F atlas pages. Each surface
-  material is a copy of its base material with the page as a Mod2X detail texture on the secondary UV
-  (`F_SECONDARY_UV`, `UseSecondaryUvForDetailTexture`), divided by the Mod2X factor so the multiply is exact,
-  and `F_UNLIT` so the engine doesn't light it a second time.
+  material is a copy of its base material that emits its colour times the page, on the secondary UV
+  (`UseSecondaryUvForSelfIllum`). Its occlusion is black, which removes ambient light the lightmap already has but
+  lets flashlights and other lights that aren't baked reach it. Self-illuminated and water surfaces, whose
+  emission is taken, are unlit with the page as a Mod2X detail texture instead.
+- **Baked lights** only add highlights to models on maps with ambient probes, which hold their light already.
+- **Leaf ambient samples** are stored 255 times darker than the lightmaps; `BspFile.AmbientSamples` scales them.
+- **Tonemapping**: an infinite `PostProcessVolume` with linear tonemapping and no auto exposure replaces the host
+  game's, because the map is exposed already (mount default).
 - **Exposure**: `LightmapAtlas.AutoExposure` scales the samples so the median lit texel is 0.5, clamped to the
   range the map gives its `env_tonemap_controller` through `OnMapSpawn` outputs (Source's 0.5–2 otherwise).
   Outputs aimed at anything but a tonemap controller, or with a non-positive value, are ignored: `cc_sheep`
@@ -134,10 +148,19 @@ as fallbacks.
 - **Envmap probes** come from the cubemap lump (vbsp removes `env_cubemap` entities), as realtime probes that
   render once when enabled, the way s&box's own legacy map loader sets them up.
 - **Collision**: solid brushes become convex hulls (planes intersected three at a time, bevels skipped), plus
-  a mesh for displacements.
+  a mesh for displacements. A brush's contents decide what it stops (`BrushCollision.BarrierOf`), and each kind
+  gets its own collider, since tags belong to the object:
+  - *solid, window*: everything.
+  - *grate* (railings, trusses, wire mesh; also models whose own contents say so): tagged `grate`, which the
+    mount's guns ignore, as Source's do. Blades, players and props stop at it. Other games' guns stop too.
+  - *player clip*: tagged `playerclip`, s&box's name for it, which guns shoot past. One that NPCs don't mind is
+    also tagged `nonav`, so the navigation mesh ignores it.
+  - *NPC clip*: no collider, only a `NavMeshArea` that blocks the navigation mesh.
+  - `func_clip_vphysics`: tagged `effect`, which meets props but not players or shots.
+  Displacements flagged as not colliding, and movers flagged "Not Solid" or "Passable", get no collider.
 - **Runtime resource names** start with `eye_runtime/`, not `mount://`. Scene deserialization resolves a
   `mount://` name through the mount's file table first and warns for every resource it doesn't list.
-- **Sky**: the six faces become one RGBA8888 cube. The face order and the pixel remap for each face come from
+- **Sky**: the six faces become one RGBA16F cube, exposed as the map is. The face order and the pixel remap for each face come from
   Source's sky table and a measurement of the engine's cube axes (see `MapLoader.Entities.cs`). The sky
   material is created with `anonymous: false` so the serialized scene finds it by name. Its
   `SkyIndirectLighting` is off (see below).
@@ -248,6 +271,8 @@ fire code does with mode 4, and `WeaponStats.FireLoops` the sound slots it loops
 Autoplay delta sequences (`STUDIO_AUTOPLAY | STUDIO_DELTA`, the sights' `viseur_autoplay`) become
 `EyeBoneTrack`s that `EyeViewModel` adds to the animated bones each frame. `SetBoneTransform` takes a
 transform relative to the renderer, although the engine documents it as world space.
+Blades charge while Attack1 is held (`EyeWeapon.StartCharging`): the charge times and the doubled damage are the
+game's code's, and `EyeViewModel` holds `ACT_VM_CHARGE_MELEE`, then plays the power hit for the way the player moves.
 Controls follow the game's: Attack2 aims, Use switches the fire mode (`EyeWeapon.LookingAtUsable` leaves Use
 to pressables under the crosshair), the dual BK13 (`EyeWeapon.OffhandGun`; its view model's second muzzle,
 `muzzledual`, marks it) fires its left gun on Attack2 and both guns through `ACT_VM_AUTO`, and blades block on
@@ -292,7 +317,8 @@ faces, props, sprites, overlays, decals, ropes and lights at native size, plus t
 draws the skybox scene's sky behind a `Skybox3D` rather than the map's. The map holds a `Skybox3D` scaled by the
 sky_camera's scale about its origin, with the sky_camera's fog as its `FogOverride`, and an `EyeSkybox` that
 loads the skybox scene by path when the map loads. Fog colours are converted from Source's gamma space to the
-linear colour s&box's `Fog` blends in; fog uses view depth, has no sun glare and doesn't fog the 2D sky.
+linear colour s&box's `Fog` blends in and exposed as the map is; Source squares the fog amount, so the falloff
+exponent is 2 and the opacity `fogmaxdensity` squared. Fog uses view depth, has no sun glare and doesn't fog the 2D sky.
 
 `EyeMapLogic` belongs to one imported world. It indexes names before firing initial outputs.
 Pending outputs use simulation time, file order, a maximum of 8,192 outstanding callbacks
@@ -306,6 +332,10 @@ The dispatcher handles common movement, use, damage, touch, sound, visibility, r
 timer, case, counter and NPC spawn inputs. Makers use mapped classes and a subset of
 the FGD weights. Template makers use the referenced NPC class at the maker position.
 They do not reproduce custom squad rules or the original game's spawn search.
+Joints set `LocalFrames` attachment from where the map puts them, since automatic attachment moves the body's
+origin onto the joint, and anchor to a motionless `Rigidbody` of their own when the map names only one entity.
+`func_door`s with "Touch Opens" open for players who walk into them. One that would only slide by its own
+thickness (New Eden's `door_entree_03`) slides aside instead (mount default).
 Set `RestoreLights` to false on the imported world if the host game deliberately
 disables local lights during startup.
 

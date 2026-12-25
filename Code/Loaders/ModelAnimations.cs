@@ -14,7 +14,8 @@ internal static class ModelAnimations
 	/// <summary>Upper bound on decoded frames per model, so a pathological file can't exhaust memory.</summary>
 	const int MaxFramesPerModel = 20000;
 
-	public static void Add( EyeGameMount mount, ModelBuilder builder, string file, MdlFile mdl, string[] boneNames )
+	/// <param name="extra">The fixed place of a bone the model loader added after the model's own, if it did.</param>
+	public static void Add( EyeGameMount mount, ModelBuilder builder, string file, MdlFile mdl, string[] boneNames, Transform? extra = null )
 	{
 		if ( mdl.Bones.Count == 0 ) return;
 		var added = new HashSet<string>( StringComparer.OrdinalIgnoreCase );
@@ -24,7 +25,7 @@ internal static class ModelAnimations
 		if ( mdl.AnimBlocks.Count > 0 )
 			ani = mount.Content.Read( mdl.AnimBlockName ?? file[..^4] + ".ani" ) ?? mount.Content.Read( file[..^4] + ".ani" );
 
-		AddFrom( mount, builder, mdl, ani, mdl, null, added, ref frameBudget );
+		AddFrom( mount, builder, mdl, ani, mdl, null, extra, added, ref frameBudget );
 
 		foreach ( var include in mdl.IncludeModels )
 		{
@@ -38,14 +39,14 @@ internal static class ModelAnimations
 			var map = new int[mdl.Bones.Count];
 			for ( int b = 0; b < mdl.Bones.Count; b++ )
 				map[b] = source.Bones.FindIndex( x => x.Name.Equals( mdl.Bones[b].Name, StringComparison.OrdinalIgnoreCase ) );
-			AddFrom( mount, builder, source, sourceAni, mdl, map, added, ref frameBudget );
+			AddFrom( mount, builder, source, sourceAni, mdl, map, extra, added, ref frameBudget );
 		}
 
 		// A model with no sequences still needs a pose to be animatable.
 		if ( added.Count == 0 && mdl.Sequences.Count == 0 ) return;
 	}
 
-	static void AddFrom( EyeGameMount mount, ModelBuilder builder, MdlFile source, byte[] ani, MdlFile target, int[] boneMap,
+	static void AddFrom( EyeGameMount mount, ModelBuilder builder, MdlFile source, byte[] ani, MdlFile target, int[] boneMap, Transform? extra,
 		HashSet<string> added, ref int frameBudget )
 	{
 		// Every sequence first, then the individual blend cells, so the cells can't use up the frame budget
@@ -63,7 +64,7 @@ internal static class ModelAnimations
 			// plays; every cell is also added on its own as "name@column_row".
 			int width = Math.Max( 1, sequence.GroupWidth );
 			bool grid = blends.Length == width * Math.Max( 1, sequence.GroupHeight );
-			AddAnimation( mount, builder, source, ani, target, boneMap, sequence, sequence.Name, blends[Centre( sequence )], ref frameBudget );
+			AddAnimation( mount, builder, source, ani, target, boneMap, extra, sequence, sequence.Name, blends[Centre( sequence )], ref frameBudget );
 			if ( blends.Length <= 1 ) continue;
 			for ( int i = 0; i < blends.Length; i++ )
 				cells.Add( (sequence, grid ? $"{sequence.Name}@{i % width}_{i / width}" : $"{sequence.Name}@{i}", blends[i]) );
@@ -71,7 +72,7 @@ internal static class ModelAnimations
 		foreach ( var (sequence, name, animation) in cells )
 		{
 			if ( frameBudget <= 0 ) return;
-			if ( added.Add( name ) ) AddAnimation( mount, builder, source, ani, target, boneMap, sequence, name, animation, ref frameBudget );
+			if ( added.Add( name ) ) AddAnimation( mount, builder, source, ani, target, boneMap, extra, sequence, name, animation, ref frameBudget );
 		}
 	}
 
@@ -122,7 +123,7 @@ internal static class ModelAnimations
 		return null;
 	}
 
-	static void AddAnimation( EyeGameMount mount, ModelBuilder builder, MdlFile source, byte[] ani, MdlFile target, int[] boneMap,
+	static void AddAnimation( EyeGameMount mount, ModelBuilder builder, MdlFile source, byte[] ani, MdlFile target, int[] boneMap, Transform? extra,
 		MdlSequence sequence, string name, int animIndex, ref int frameBudget )
 	{
 		{
@@ -146,14 +147,16 @@ internal static class ModelAnimations
 				.WithLooping( (sequence.Flags & MdlFile.StudioLooping) != 0 )
 				.WithDelta( delta );
 
-			var pose = new Transform[target.Bones.Count];
+			// A bone the mount added after the model's own never moves relative to its parent.
+			var pose = new Transform[target.Bones.Count + (extra is null ? 0 : 1)];
+			if ( extra is { } still ) pose[^1] = delta ? Transform.Zero : still;
 			// q and -q are the same rotation, but the engine blends frames and poses component-wise:
 			// keep every frame in the hemisphere of the one before (the bind pose for the first frame).
 			var previous = new Rotation[pose.Length];
-			for ( int b = 0; b < pose.Length; b++ ) previous[b] = delta ? Rotation.Identity : target.Bones[b].Rotation;
+			for ( int b = 0; b < target.Bones.Count; b++ ) previous[b] = delta ? Rotation.Identity : target.Bones[b].Rotation;
 			foreach ( var frame in frames )
 			{
-				for ( int b = 0; b < pose.Length; b++ )
+				for ( int b = 0; b < target.Bones.Count; b++ )
 				{
 					int sourceBone = boneMap is null ? b : boneMap[b];
 					if ( sourceBone >= 0 && sourceBone < frame.Length ) pose[b] = frame[sourceBone];

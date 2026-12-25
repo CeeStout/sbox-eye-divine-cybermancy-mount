@@ -72,6 +72,12 @@ public sealed class EyeViewModel : BaseWeaponModel
 	[Property, Feature( "Melee" )] public string BlockSequence { get; set; }
 	[Property, Feature( "Melee" )] public string CrouchBlockSequence { get; set; }
 
+	/// <summary>The blade drawn back while a swing is charged (ACT_VM_CHARGE_MELEE).</summary>
+	[Property, Feature( "Melee" )] public string ChargeSequence { get; set; }
+
+	/// <summary>Charged swings: ahead, moving left, moving right and in the air (ACT_VM_POWERHIT, -L, -R and -UP).</summary>
+	[Property, Feature( "Melee" )] public List<string> PowerSequences { get; set; } = [];
+
 	/// <summary>Autoplay layers, added to whatever sequence plays.</summary>
 	[Property, Feature( "Sights" )] public List<EyeBoneTrack> AutoplayTracks { get; set; } = [];
 
@@ -104,7 +110,7 @@ public sealed class EyeViewModel : BaseWeaponModel
 	float lastCycle;
 	int aim;
 	bool lowered;
-	bool blocking;
+	bool blocking, charging;
 	GameObject mainMuzzle, offhandMuzzle;
 	GameObject mainFullSize, offhandFullSize;
 
@@ -127,6 +133,7 @@ public sealed class EyeViewModel : BaseWeaponModel
 		int wasAim = aim;
 		aim = aimLevel;
 		lowered = isLowered;
+		if ( charging ) return;
 		string transition = null;
 		if ( lowered && !wasLowered ) transition = LowerSequence;
 		else if ( !lowered && wasLowered ) transition = RaiseSequence;
@@ -149,6 +156,24 @@ public sealed class EyeViewModel : BaseWeaponModel
 		var sequence = crouched && !string.IsNullOrEmpty( CrouchBlockSequence ) ? CrouchBlockSequence : BlockSequence;
 		if ( block && !string.IsNullOrEmpty( sequence ) ) Play( sequence, loop: false ); // holds its last frame
 		else if ( !block ) Play( CurrentIdle, loop: true );
+	}
+
+	/// <summary>Draw the blade back and hold it there, or stop, going back to idle unless a swing follows.</summary>
+	public void SetCharge( bool charge, bool idle = true )
+	{
+		if ( charge == charging ) return;
+		charging = charge;
+		if ( charge ) Play( ChargeSequence, loop: false ); // holds its last frame
+		else if ( idle ) Play( CurrentIdle, loop: true );
+	}
+
+	/// <summary>The charged swing for how the holder moves, as the game picks it: to either side when moving that way.</summary>
+	string PowerSequence( EyeWeapon weapon )
+	{
+		if ( weapon.Owner is not { } player || !player.IsValid() || !player.IsOnGround ) return At( PowerSequences, 3 ) ?? At( PowerSequences, 0 );
+		float ahead = Input.AnalogMove.x, left = Input.AnalogMove.y;
+		int swing = MathF.Abs( ahead ) > 0.1f ? 0 : left > 0.1f ? 1 : left < -0.1f ? 2 : Random.Shared.Next( 1, 3 );
+		return At( PowerSequences, swing ) ?? At( PowerSequences, 0 );
 	}
 
 	/// <summary>Make the muzzle effects and tracers come from the left gun, or back from the right.</summary>
@@ -188,7 +213,7 @@ public sealed class EyeViewModel : BaseWeaponModel
 		if ( Application.IsDedicatedServer || Renderer.GetAttachmentObject( cue.Attachment ) is not { } attachment ) return;
 		var port = WorldTransform.ToWorld( FullSizeLocal( attachment ) );
 		var weapon = GetComponentInParent<EyeWeapon>( includeDisabled: true );
-		var trace = Scene.Trace.Ray( WorldPosition, port.Position ).Radius( 1f ).WithoutTags( "player", "trigger", "particles" );
+		var trace = Scene.Trace.Ray( WorldPosition, port.Position ).Radius( 1f ).WithoutTags( "player", "trigger", "particles", "playerclip" );
 		if ( weapon.IsValid() ) trace = trace.IgnoreGameObjectHierarchy( weapon.GameObject.Root );
 		var tr = trace.Run();
 		if ( tr.Hit ) port.Position = tr.EndPosition;
@@ -228,7 +253,7 @@ public sealed class EyeViewModel : BaseWeaponModel
 		base.OnDeploy();
 		aim = 0;
 		lowered = false;
-		blocking = false;
+		blocking = charging = false;
 		PlayOnce( DrawSequence );
 	}
 
@@ -237,6 +262,11 @@ public sealed class EyeViewModel : BaseWeaponModel
 		var weapon = GetComponentInParent<EyeWeapon>( includeDisabled: true );
 		if ( weapon is { LastAttackWasMelee: true } )
 		{
+			if ( weapon.LastSwingCharged && PowerSequence( weapon ) is { } power )
+			{
+				PlayOnce( power );
+				return;
+			}
 			var swings = hitPoint.HasValue && HitSequences.Count > 0 ? HitSequences : MissSequences.Count > 0 ? MissSequences : HitSequences;
 			PlayOnce( Pick( swings ) );
 			return;
@@ -259,8 +289,9 @@ public sealed class EyeViewModel : BaseWeaponModel
 			_ => null,
 		};
 		if ( string.IsNullOrEmpty( sequence ) ) sequence = null;
+		if ( sequence is null && hand != EyeHand.Offhand && aim > 0 ) sequence = At( AimFireSequences, aim - 1 );
+		// The second mode's own sequence is fired from the hip: down the sights it would throw the gun off them.
 		if ( sequence is null && hand != EyeHand.Offhand && weapon is { AltMode: true } && !string.IsNullOrEmpty( AltFireSequence ) ) sequence = AltFireSequence;
-		if ( sequence is null && aim > 0 ) sequence = At( AimFireSequences, aim - 1 );
 		if ( sequence is null && weapon is { ShotsFired: > 0 } && RecoilSequences.Count > 0 )
 			sequence = RecoilSequences[Math.Min( weapon.ShotsFired - 1, RecoilSequences.Count - 1 )];
 		PlayOnce( sequence ?? Pick( FireSequences ) );
@@ -311,7 +342,6 @@ public sealed class EyeViewModel : BaseWeaponModel
 	Model autoplayModel;
 	int[] autoplayBones; // tracked bones and their descendants, parents first
 	Dictionary<int, List<EyeBoneTrack>> tracksByBone;
-	readonly Dictionary<int, Transform> overridden = new();
 
 	void ApplyAutoplay()
 	{
@@ -319,25 +349,21 @@ public sealed class EyeViewModel : BaseWeaponModel
 		if ( autoplayModel != model ) PrepareAutoplay( model );
 		if ( autoplayBones is not { Length: > 0 } ) return;
 
+		// Moved through their bone objects, which the renderer leaves to us: a bone override set on the renderer only
+		// shows with the next frame's animation, and a layered bone trailed behind a swinging blade.
 		var bones = model.Bones;
 		float time = Time.Now;
-		overridden.Clear();
 		foreach ( int index in autoplayBones )
 		{
 			var bone = bones.AllBones[index];
-			if ( !Renderer.TryGetBoneTransformAnimation( bone.Name, out var animated ) ) continue;
-			var parent = bone.Parent;
-			Transform parentAnimated = Renderer.WorldTransform, parentFinal;
-			if ( parent is not null && Renderer.TryGetBoneTransformAnimation( parent.Name, out var p ) ) parentAnimated = p;
-			parentFinal = parent is not null && overridden.TryGetValue( parent.Index, out var o ) ? o : parentAnimated;
-
-			var local = parentAnimated.ToLocal( animated );
+			if ( Renderer.GetBoneObject( index ) is not { } go || !Renderer.TryGetBoneTransformAnimation( bone.Name, out var animated ) ) continue;
+			var parent = Renderer.WorldTransform;
+			if ( bone.Parent is { } above && Renderer.TryGetBoneTransformAnimation( above.Name, out var p ) ) parent = p;
+			var local = parent.ToLocal( animated );
 			if ( tracksByBone.TryGetValue( index, out var tracks ) )
 				foreach ( var track in tracks ) local = Sample( track, time, local );
-			var world = parentFinal.ToWorld( local );
-			// The override is relative to the renderer (tested), though the engine documents it as world space.
-			Renderer.SetBoneTransform( bone, Renderer.WorldTransform.ToLocal( world ) );
-			overridden[index] = world;
+			go.Flags |= GameObjectFlags.ProceduralBone;
+			go.LocalTransform = local;
 		}
 	}
 

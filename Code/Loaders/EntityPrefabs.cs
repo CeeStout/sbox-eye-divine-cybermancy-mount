@@ -173,14 +173,17 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 			w.UsableByNpcs = true;
 			w.HoldType = handling.HoldType;
 			w.NpcStance = Stance( script, handling );
-			w.PreferredSlot = -1;
+			(w.PreferredSlot, w.SlotOrder) = Slot( script, stats );
 
 			bool melee = handling == WeaponHandling.Melee;
 			w.PrimaryMelee = melee;
 			w.SecondaryMelee = !melee && swings;
 			w.MeleeSound = Sound( script.Sound( "special1" ) ?? script.Sound( "melee_miss" ) );
-			w.MeleeDamage = WeaponHandling.Melee.Damage;
-			w.MeleeDelay = WeaponHandling.Melee.Delay;
+			var blade = WeaponStats.Blade( script.ClassName );
+			w.MeleeDamage = blade.Damage / WeaponStats.DamageScale;
+			w.MeleeDelay = blade.Delay;
+			w.MeleeBlastRadius = blade.Blast;
+			w.BlastSound = Sound( "BaseExplosionEffect.Sound" );
 
 			w.UsesAmmo = !melee;
 			w.ClipMaxSize = stats?.Clip ?? (script.ClipSize > 0 ? script.ClipSize : Math.Max( 1, handling.Clip ));
@@ -197,11 +200,31 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 				w.Kick = stats.Kick;
 				w.FireMode = stats.Mode;
 				w.AltDelay = stats.AltInterval;
+				w.NpcDelay = stats.NpcInterval;
+				w.Volley = stats.Volley;
+				w.AltVolley = stats.AltVolley;
+				w.Spread = WeaponStats.Spread( script.ClassName );
+				if ( stats.Projectile is { } shot )
+				{
+					w.ProjectileSpeed = shot.Speed;
+					w.ProjectileWaterSpeed = shot.WaterSpeed;
+					w.ProjectileGravity = shot.Gravity;
+					w.ProjectileProximity = shot.Proximity;
+					w.ProjectileLifetime = shot.Lifetime;
+					w.ProjectileModel = shot.Model is null ? null : LoadModel( shot.Model );
+					w.BlastRadius = shot.Radius;
+				}
 			}
 			w.AimZoom = SightZoom( view );
-			w.SecondaryDelay = WeaponHandling.Melee.Delay;
+			w.SecondaryDelay = w.MeleeDelay;
 			// E.Y.E.'s blades parry on the second button; the dual BK13 fires its left gun there.
 			w.CanBlock = melee && view.First( "ACT_VM_PARADECENTER1" ) is not null;
+			if ( melee && view.First( "ACT_VM_CHARGE_MELEE" ) is not null )
+			{
+				w.ChargeTime = blade.Charge;
+				w.ChargeSound = Sound( "Weapon_Katana.Charge" );
+				w.PrimaryAutomatic = true; // a button held since the last swing draws the blade back again
+			}
 			if ( !melee && WeaponStats.HasOffhandGun( script.ClassName ) )
 			{
 				w.OffhandGun = true;
@@ -214,7 +237,7 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 				Pellets = stats?.Pellets ?? handling.Pellets,
 				Range = melee ? 80 : 8192,
 				Force = 300,
-				// Source's bullet cone is fixed; the view kick is what throws sustained fire off.
+				// The cone NPCs shoot with; players' shots stray by EyeWeapon.Spread instead.
 				SpreadBase = stats is not null ? new Vector2( stats.SpreadDegrees, stats.SpreadDegrees ) : handling.Spread,
 				SpreadGrowth = stats is not null ? Vector2.Zero : handling.SpreadGrowth,
 				SpreadRecovery = 0.25f,
@@ -291,6 +314,27 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 		return builder.Create();
 	}
 
+	/// <summary>
+	/// The numbered inventory tab, by category as in Half-Life 2 (and the Sandbox game, which follows it): melee,
+	/// pistols, automatic guns, shotguns with precision rifles (where the crossbow goes), and explosives. Within a
+	/// tab they come after the Sandbox game's own, lighter ones first.
+	/// </summary>
+	static (int Slot, int Order) Slot( Formats.Scripts.WeaponScript script, WeaponStats stats )
+	{
+		string[][] slots =
+		[
+			["dual_katana", "sinkatana", "damocles", "arrancadora"],
+			["fko_black", "bk13", "dual_bk13", "gctg222", "bk444", "bk13_katana", "bk13_damocles", "bk444_katana"],
+			["croon_hs", "motra", "rotten", "fko_ka93", "s6000", "sulfatum"],
+			["depezador", "caw_hammer", "betty_boom", "bosco", "hunting", "trk"],
+			["spiculum", "excidium"],
+		];
+		var name = AmmoTypes.ShortName( script.ClassName );
+		for ( int i = 0; i < slots.Length; i++ )
+			if ( Array.IndexOf( slots[i], name ) is >= 0 and var at ) return (i, 20 + at);
+		return (stats is null ? 0 : stats.Pellets > 1 ? 3 : stats.Automatic ? 2 : 1, 50);
+	}
+
 	/// <summary>Field of view fractions for the sight levels the view model has: iron sight, then scope zooms (mount defaults).</summary>
 	internal const float IronZoom = 0.8f, ScopeZoom1 = 0.5f, ScopeZoom2 = 0.25f;
 
@@ -348,9 +392,11 @@ internal sealed class WeaponPrefabLoader( WeaponDefinition weapon ) : EntityPref
 		var name = script.ClassName.ToLowerInvariant() + " " + (script.WorldModel ?? "");
 		foreach ( var (key, stance) in new[] { ("rotten", "ROTTEN"), ("sulfatum", "SULFATUM"), ("hs010", "HS010"), ("depezador", "DEPEZADOR"), ("motra", "MOTRA") } )
 			if ( name.Contains( key ) ) return $"{stance},RIFLE,RIFFLE";
+		if ( name.Contains( "croon" ) ) return "HS010,RIFLE,RIFFLE";
 		if ( handling == WeaponHandling.Pistol ) return "REVOLVER,GUN";
 		if ( handling == WeaponHandling.Sniper ) return "SNIPER,RIFLE,RIFFLE";
-		if ( handling == WeaponHandling.Melee ) return "";
+		// The game's NPCs have no blade animations: they hold one down, and out in front like a pistol to fight.
+		if ( handling == WeaponHandling.Melee ) return "UNARMED,REVOLVER,GUN";
 		return "RIFLE,RIFFLE";
 	}
 }
@@ -390,6 +436,9 @@ internal sealed class WeaponPartLoader( WeaponDefinition weapon, bool viewModel 
 				part.RecoilSequences = new[] { "ACT_VM_RECOIL1", "ACT_VM_RECOIL2", "ACT_VM_RECOIL3" }.Select( a => table.First( a )?.Name ).Where( n => n is not null ).ToList();
 				part.AltFireSequence = table.First( "ACT_VM_SECONDARYATTACK" )?.Name;
 				part.BlockSequence = table.First( "ACT_VM_PARADECENTER1" )?.Name;
+				part.ChargeSequence = table.First( "ACT_VM_CHARGE_MELEE" )?.Name;
+				if ( part.ChargeSequence is not null )
+					part.PowerSequences = new[] { "ACT_VM_POWERHIT", "ACT_VM_POWERHITL", "ACT_VM_POWERHITR", "ACT_VM_POWERHITUP" }.Select( a => table.First( a )?.Name ).ToList();
 				part.CrouchBlockSequence = table.First( "ACT_VM_CROUCH_PARADE" )?.Name;
 				// A second muzzle marks a gun in each hand: its secondary attack is the left gun, ACT_VM_AUTO both.
 				if ( model.Attachments?.All?.FirstOrDefault( a => a.Name.Equals( "muzzledual", StringComparison.OrdinalIgnoreCase ) ) is { } dual )
@@ -400,6 +449,8 @@ internal sealed class WeaponPartLoader( WeaponDefinition weapon, bool viewModel 
 					part.AltFireSequence = null;
 				}
 				part.AutoplayTracks = SequenceTable.AutoplayTracks( Host, path );
+				// The layers move bone objects (see EyeViewModel.ApplyAutoplay).
+				if ( part.AutoplayTracks is { Count: > 0 } ) renderer.CreateBoneObjects = true;
 
 				// Sight levels in the order WeaponPrefabLoader.SightZoom gives them; E.Y.E.'s models name them alike.
 				foreach ( var (raise, idle, fire) in new[] { ("idletoiron", "ironidle", "ironattack"), ("draw_z1", "z1idle", "z1attack"), ("draw_z2", "z2idle", "z2attack") } )
@@ -426,6 +477,8 @@ internal sealed class WeaponPartLoader( WeaponDefinition weapon, bool viewModel 
 					renderer.Sequence.Name = part.IdleSequence;
 					renderer.Sequence.Looping = true;
 				}
+				// What a launcher fires is seen in flight: no bullet tracer.
+				if ( WeaponStats.Find( weapon.Script.ClassName )?.Projectile is not null ) part.TracerEffect = null;
 				(part.ViewScale, part.WideViewScale) = ViewScale( path, part.IdleSequence );
 				child.LocalScale = part.ViewScale;
 			}
@@ -505,6 +558,18 @@ internal sealed class NpcPrefabLoader( NpcDefinition npc ) : EntityPrefabLoader
 	static readonly BBox HumanHull = new( new Vector3( -13, -13, 0 ), new Vector3( 13, 13, 72 ) );
 	const float MaxNpcSpeed = 320f;
 
+	/// <summary>
+	/// The box an NPC stands and moves in. A model's own hull is the extent of its reference pose, arms, gun and soles
+	/// included: off-centre, and reaching below the origin, it would hold the NPC up off the floor. Source gives each
+	/// class one of a few boxes centred on its origin instead; people get about their size, creatures their width.
+	/// </summary>
+	static BBox StandingHull( BBox hull )
+	{
+		bool person = hull.Size.z is > 66 and < 112;
+		float width = person ? 32f : Math.Clamp( Math.Min( hull.Size.x, hull.Size.y ), 16f, 128f );
+		return new BBox( new Vector3( -width / 2, -width / 2, 0 ), new Vector3( width / 2, width / 2, Math.Max( hull.Maxs.z, 24f ) ) );
+	}
+
 	protected override PrefabFile Build()
 	{
 		var model = LoadModel( npc.Model ) ?? throw new InvalidOperationException( $"{npc.Model} didn't load" );
@@ -513,6 +578,7 @@ internal sealed class NpcPrefabLoader( NpcDefinition npc ) : EntityPrefabLoader
 		if ( table.First( "ACT_IDLE" ) is null ) throw new InvalidOperationException( $"{npc.Model} has no idle sequence" );
 
 		var hull = mdl.Hull.Size.x > 4 && mdl.Hull.Size.z > 8 ? mdl.Hull : HumanHull;
+		var standing = StandingHull( hull );
 		var walk = table.First( "ACT_WALK" );
 		var run = table.First( "ACT_RUN" );
 		// Ground speeds as Source works them out (the cycle's extracted motion over its duration), kept within what
@@ -537,8 +603,8 @@ internal sealed class NpcPrefabLoader( NpcDefinition npc ) : EntityPrefabLoader
 			root.Tags.Add( "npc" );
 
 			var agent = root.AddComponent<NavMeshAgent>();
-			agent.Radius = Math.Max( 8f, Math.Max( hull.Size.x, hull.Size.y ) * 0.5f );
-			agent.Height = hull.Size.z;
+			agent.Radius = Math.Max( 8f, standing.Size.x * 0.5f );
+			agent.Height = standing.Size.z;
 			agent.MaxSpeed = runSpeed;
 			agent.UpdateRotation = false;
 
@@ -593,8 +659,8 @@ internal sealed class NpcPrefabLoader( NpcDefinition npc ) : EntityPrefabLoader
 			// Without hitboxes the hull is what gets shot.
 			var hullObject = new GameObject( root, true, "collider" );
 			var collider = hullObject.AddComponent<BoxCollider>();
-			collider.Center = hull.Center;
-			collider.Scale = hull.Size;
+			collider.Center = standing.Center;
+			collider.Scale = standing.Size;
 			if ( mdl.Hitboxes.Count > 0 )
 			{
 				hullObject.Tags.Add( "playercontroller" );

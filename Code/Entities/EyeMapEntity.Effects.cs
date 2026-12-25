@@ -15,7 +15,7 @@ public sealed partial class EyeMapEntity
 			var player = Scene.GetAllComponents<PlayerController>().Where( p => p.WorldPosition.Distance( start ) < 1200 )
 				.OrderBy( p => p.WorldPosition.Distance( start ) ).FirstOrDefault();
 			if ( !player.IsValid() ) return;
-			var trace = Scene.Trace.Ray( start, player.EyeTransform.Position ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger" ).Run();
+			var trace = Scene.Trace.Ray( start, player.EyeTransform.Position ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger", "playerclip", "grate" ).Run();
 			if ( !trace.Hit || trace.GameObject.GetComponentInParent<PlayerController>() != player ) return;
 			player.GetComponentInParent<IDamageable>()?.OnDamage( new DamageInfo( 6, GameObject, GameObject ) );
 			Flash( start, 0.07f );
@@ -47,7 +47,7 @@ public sealed partial class EyeMapEntity
 			var line = Components.GetOrCreate<LineRenderer>();
 			line.Points = [from?.Subject ?? GameObject, to.Subject];
 			line.Width = Math.Clamp( Keys.GetFloat( "BoltWidth", 2 ), 0.1f, 128 );
-			line.Color = Tint( "rendercolor" );
+			line.Color = Tint( "rendercolor" ).WithAlpha( 1 ) * Math.Clamp( Keys.GetFloat( "renderamt", 255 ) / 255f, 0, 1 );
 			line.Enabled = !disabled;
 		}
 		if ( Kind is "env_fire" or "env_bubbles" or "env_steam" or "env_spark" or "func_dustmotes" or "func_smokevolume" or "info_particle_system" or "env_dustpuff" )

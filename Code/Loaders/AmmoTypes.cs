@@ -28,8 +28,15 @@ internal static class AmmoTypes
 	{
 		"weapon_bk13" or "weapon_dual_bk13" or "weapon_bk13_katana" or "weapon_bk13_damocles" => "bk13",
 		"weapon_bk444" or "weapon_bk444_katana" => "bk444",
-		var name => name.StartsWith( "weapon_", StringComparison.Ordinal ) ? name[7..] : name,
+		_ => ShortName( className ),
 	};
+
+	/// <summary>"weapon_CROON_HS" is "croon_hs".</summary>
+	public static string ShortName( string className )
+	{
+		var name = className.ToLowerInvariant();
+		return name.StartsWith( "weapon_", StringComparison.Ordinal ) ? name[7..] : name;
+	}
 
 	public static string PathFor( string className ) => $"scripts/ammo/{Family( className )}.ammo";
 

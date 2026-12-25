@@ -118,6 +118,23 @@ public sealed partial class EyeMapLogic : Component
 			pending.Enqueue( action, (Time.Now + Math.Max( 0, delay ), order++) );
 	}
 
+	/// <summary>Doors that open when a player walks into them (spawnflag 1024, "Touch Opens").</summary>
+	internal readonly List<EyeMapEntity> touchDoors = [];
+	TimeUntil nextTouch;
+
+	void OpenTouchedDoors()
+	{
+		if ( touchDoors.Count == 0 || !nextTouch ) return;
+		nextTouch = 0.1f;
+		touchDoors.RemoveAll( door => !door.IsValid() );
+		foreach ( var player in Scene.GetAllComponents<PlayerController>() )
+		{
+			var feet = player.WorldPosition;
+			var body = new BBox( feet + new Vector3( -16, -16, 0 ), feet + new Vector3( 16, 16, 72 ) );
+			foreach ( var door in touchDoors ) door.TouchedBy( player.GameObject, body );
+		}
+	}
+
 	protected override void OnFixedUpdate()
 	{
 		if ( IsProxy ) return;
@@ -125,6 +142,7 @@ public sealed partial class EyeMapLogic : Component
 		long cutoff = order;
 		for ( int i = 0; i < 512 && pending.TryPeek( out _, out var due ) && due.Item1 <= Time.Now && due.Item2 < cutoff; i++ )
 			pending.Dequeue()();
+		OpenTouchedDoors();
 		for ( int i = active.Count - 1; i >= 0; i-- )
 			if ( !active[i].IsValid() || !active[i].Tick() ) active.RemoveAt( i );
 	}
@@ -172,6 +190,13 @@ public sealed partial class EyeMapEntity : Component, Component.ITriggerListener
 		var forward = new Angles( dir.x, dir.y, dir.z ).ToRotation().Forward;
 		float distance = Keys.GetFloat( "movedistance" );
 		if ( distance == 0 ) distance = Math.Max( 0, Vector3.Dot( forward.Abs(), Size - 2 ) - Keys.GetFloat( "lip" ) );
+		if ( Kind == "func_door" && distance < 8 && Math.Abs( forward.z ) < 0.1f && Math.Max( Size.x, Size.y ) > 32 && Size.z > 64 )
+		{
+			// One of New Eden's entrances slides by its own thickness, along its thin side, and would stay in the way:
+			// it slides aside, as the map's other entrances do (mount default).
+			forward = Size.x > Size.y ? Vector3.Forward : Vector3.Left;
+			distance = Math.Max( Size.x, Size.y ) - 2;
+		}
 		if ( Kind == "func_button" && (flags & 1) != 0 ) distance = 0;
 		travel = forward * distance;
 		if ( Kind.Contains( "rot" ) )
@@ -184,7 +209,15 @@ public sealed partial class EyeMapEntity : Component, Component.ITriggerListener
 		speed = Math.Max( 1, Keys.GetFloat( "speed", 100 ) ) / Math.Max( 1, distance );
 		progress = goal = Math.Clamp( Keys.GetFloat( "startposition" ), 0, 1 );
 		if ( Kind.StartsWith( "func_door" ) && (flags & 1) != 0 ) progress = goal = 1;
+		if ( Kind.StartsWith( "func_door" ) && (flags & 1024) != 0 ) logic.touchDoors.Add( this );
 		ApplyPose();
+	}
+
+	/// <summary>A closed door that opens to the touch opens for a player against it. Physics keeps them a little apart.</summary>
+	internal void TouchedBy( GameObject player, BBox body )
+	{
+		if ( disabled || locked || TemplateOnly || goal != 0 || progress != 0 || GetComponent<ModelCollider>() is not { } door ) return;
+		if ( door.GetWorldBounds().Grow( 6 ).Overlaps( body ) ) Input( "Open", "", player );
 	}
 
 	internal void Begin()

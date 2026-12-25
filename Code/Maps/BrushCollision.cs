@@ -9,9 +9,61 @@ namespace EyeMount.Maps;
 /// </summary>
 internal static class BrushCollision
 {
-	/// <summary>Contents that block movement: solid, windows, grates and the clip brushes for players and NPCs.</summary>
-	public const int Blocking = BspFile.ContentsSolid | BspFile.ContentsWindow | BspFile.ContentsGrate | BspFile.ContentsMoveable
-		| BspFile.ContentsPlayerClip | BspFile.ContentsMonsterClip;
+	/// <summary>What a brush stops, which decides the tags its collider gets.</summary>
+	public enum Barrier
+	{
+		/// <summary>Nothing: water, triggers, hints.</summary>
+		None,
+		/// <summary>Everything.</summary>
+		Solid,
+		/// <summary>Everything but shots: railings, trusses and wire mesh, whose materials have holes.</summary>
+		Grate,
+		/// <summary>Players and NPCs, never shots.</summary>
+		Clip,
+		/// <summary>Players only.</summary>
+		PlayerClip,
+		/// <summary>NPCs only.</summary>
+		NpcClip
+	}
+
+	public static Barrier BarrierOf( int contents )
+	{
+		if ( (contents & (BspFile.ContentsSolid | BspFile.ContentsWindow | BspFile.ContentsMoveable)) != 0 ) return Barrier.Solid;
+		if ( (contents & BspFile.ContentsGrate) != 0 ) return Barrier.Grate;
+		return (contents & BspFile.ContentsPlayerClip) != 0
+			? (contents & BspFile.ContentsMonsterClip) != 0 ? Barrier.Clip : Barrier.PlayerClip
+			: (contents & BspFile.ContentsMonsterClip) != 0 ? Barrier.NpcClip : Barrier.None;
+	}
+
+	/// <summary>
+	/// The tags for a collider of this kind. "playerclip" is s&amp;box's own name for a player clip, which its guns
+	/// shoot past; "nonav" leaves it out of the navigation mesh. "grate" is the mount's, for its own guns.
+	/// </summary>
+	public static string[] Tags( Barrier barrier ) => barrier switch
+	{
+		Barrier.Grate => ["grate"],
+		Barrier.Clip => ["playerclip"],
+		Barrier.PlayerClip => ["playerclip", "nonav"],
+		_ => []
+	};
+
+	/// <summary>The upright box that fits a hull best, turned to whichever of the brush's sides makes it smallest.</summary>
+	public static (BBox Box, Rotation Rotation) FittedBox( BspFile bsp, int brushIndex, List<Vector3> hull )
+	{
+		var brush = bsp.Brushes[brushIndex];
+		var best = (Box: BBox.FromPoints( hull ), Rotation: Rotation.Identity);
+		for ( int s = brush.FirstSide; s < brush.FirstSide + brush.SideCount && s < bsp.BrushSides.Length; s++ )
+		{
+			var side = bsp.BrushSides[s];
+			if ( side.Bevel || side.Plane >= bsp.Planes.Length ) continue;
+			var normal = bsp.Planes[side.Plane].Normal.WithZ( 0 );
+			if ( normal.Length < 0.5f ) continue;
+			var rotation = Rotation.LookAt( normal.Normal );
+			var box = BBox.FromPoints( hull.Select( p => rotation.Inverse * p ) );
+			if ( box.Size.x * box.Size.y < best.Box.Size.x * best.Box.Size.y - 1 ) best = (box, rotation);
+		}
+		return best;
+	}
 
 	/// <summary>The brushes a model's BSP tree references.</summary>
 	public static List<int> ModelBrushes( BspFile bsp, int model )

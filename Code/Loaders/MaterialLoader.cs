@@ -207,10 +207,12 @@ internal sealed class MaterialFactory
 
 		var baseName = vmt.GetString( "$basetexture" );
 		var baseTexture = LoadTexture( baseName );
-		material.Set( "Color", baseTexture ?? Texture.White );
 		// The standard shader samples occlusion from its own texture, and an unset texture is the engine's error
 		// checker: ambient light would be darkened in squares. Source materials carry no occlusion map.
 		material.Set( "AmbientOcclusion", Texture.White );
+		// The engine takes this from a compiled material. One made at runtime has to say it itself, or models
+		// that use it are never lit by light probe volumes: not by the maps' ambient light, only by their lights.
+		material.Attributes.Set( "NeedsLightProbe", true );
 
 		bool translucent = vmt.GetBool( "$translucent" ) || vmt.GetBool( "$vertexalpha" ) && !vmt.GetBool( "$alphatest" );
 		bool additive = vmt.GetBool( "$additive" );
@@ -218,6 +220,8 @@ internal sealed class MaterialFactory
 		bool selfIllum = vmt.GetBool( "$selfillum" );
 		bool noCull = vmt.GetBool( "$nocull" ) || kind is ShaderClass.Unlit && vmt.Shader.StartsWith( "sprite", StringComparison.Ordinal );
 		float alpha = vmt.GetFloat( "$alpha", 1 );
+		// A material that flickers through $alpha shows its middle value: materials here don't change over time.
+		if ( SineMiddle( vmt, "$alpha" ) is { } middle ) alpha = middle;
 		if ( alpha < 0.999f ) translucent = true;
 
 		// Shader specifics
@@ -239,8 +243,25 @@ internal sealed class MaterialFactory
 
 		bool unlit = kind is ShaderClass.Unlit or ShaderClass.Sky or ShaderClass.Unsupported;
 		if ( vmt.Shader is "sprite" or "spritecard" && !translucent && !alphaTest ) additive = vmt.GetBool( "$additive", true );
+		// Glowing additive surfaces (energy doors, grilles) add their own light, whatever falls on them.
+		if ( additive && selfIllum ) unlit = true;
 
-		if ( additive ) material.SetFeature( "F_ADDITIVE_BLEND", 1 );
+		// Source adds a texture at full strength unless the material is also translucent; the standard shader
+		// always scales by alpha, so an alpha meant for something else is left out of the texture.
+		if ( additive && !translucent && baseTexture is not null ) baseTexture = WithoutAlpha( baseName ) ?? baseTexture;
+		bool dark = kind == ShaderClass.Lit && !unlit && !additive && !translucent;
+		var darkened = dark ? DarkAlbedo( vmt, baseName, alphaTest ) : null;
+		if ( darkened is not null ) material.SetFeature( "F_METALNESS_TEXTURE", 1 );
+		// With an alpha test the colour's alpha is the cutout, and the shader reads metalness from a map of its own.
+		if ( alphaTest && darkened is not null ) material.Set( "MetalnessMap", darkened );
+		material.Set( "Color", (alphaTest ? null : darkened) ?? baseTexture ?? Texture.White );
+
+		if ( additive )
+		{
+			// The additive blend state only applies to a translucent material; alone, it draws opaque.
+			material.SetFeature( "F_ADDITIVE_BLEND", 1 );
+			material.SetFeature( "F_TRANSLUCENT", 1 );
+		}
 		else if ( translucent ) material.SetFeature( "F_TRANSLUCENT", 1 );
 		else if ( alphaTest ) material.SetFeature( "F_ALPHA_TEST", 1 );
 		if ( alphaTest ) material.Set( "AlphaTestReference", Math.Clamp( vmt.GetFloat( "$alphatestreference", 0.5f ), 0.01f, 0.99f ) );
@@ -259,7 +280,8 @@ internal sealed class MaterialFactory
 			material.Set( "TexCoordScale", xf.Scale );
 			material.Set( "TexCoordOffset", xf.Translate );
 		}
-		if ( ScrollRate( vmt ) is { } scroll ) material.Set( "TexCoordScrollSpeed", scroll );
+		var scroll = ScrollRate( vmt, "$basetexturetransform" );
+		if ( scroll is { } rate ) material.Set( "TexCoordScrollSpeed", rate );
 
 		// Normal + roughness, packed the way the standard shader's "complex" layout reads them.
 		var normalName = vmt.GetString( "$bumpmap" ) ?? vmt.GetString( "$normalmap" );
@@ -293,35 +315,150 @@ internal sealed class MaterialFactory
 			material.Set( "DetailTexCoordScale", new Vector2( scale, scale ) );
 		}
 
-		if ( unlit ) MakeUnlit( material, baseTexture );
+		if ( unlit ) MakeUnlit( material, vmt, scroll ?? Vector2.Zero );
 		return material;
 	}
 
-	/// <summary>Unlit: emissive from the base texture, no diffuse lighting.</summary>
-	void MakeUnlit( Material material, Texture baseTexture )
+	/// <summary>
+	/// Unlit: the base texture as it is, without lighting. UnlitTwoTexture multiplies it by a second texture, the
+	/// scan lines and pixel grids of the game's screens, advertisements and holograms: the material is made fully
+	/// metallic, which leaves an unlit surface no colour of its own, and emits the product of the two.
+	/// </summary>
+	void MakeUnlit( Material material, VmtFile vmt, Vector2 baseScroll )
 	{
 		material.SetFeature( "F_UNLIT", 1 );
+		material.Set( "FogEnabled", true );
+		if ( vmt.Shader != "unlittwotexture" || LoadTexture( vmt.GetString( "$texture2" ) ) is not { } second ) return;
+		material.Set( "Metalness", 1f );
 		material.SetFeature( "F_SELF_ILLUM", 1 );
-		material.Set( "SelfIllumMask", Texture.White );
+		material.Set( "SelfIllumMask", second );
 		material.Set( "SelfIllumAlbedoFactor", 1f );
 		material.Set( "SelfIllumScale", 1f );
-		material.Set( "FogEnabled", true );
+		// The shader scrolls the second texture on top of the first one's movement.
+		var speed = (ScrollRate( vmt, "$texture2transform" ) ?? Vector2.Zero) - baseScroll;
+		if ( speed != Vector2.Zero ) material.Set( "SelfIllumScrollSpeed", speed );
 	}
 
-	static Vector2? ScrollRate( VmtFile vmt )
+	static bool Named( KeyValue proxy, string key, string value ) => (proxy.Get( key ) ?? "").Trim().Equals( value, StringComparison.OrdinalIgnoreCase );
+
+	static float Number( KeyValue proxy, string key, float fallback = 0 ) =>
+		float.TryParse( proxy.Get( key ), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v ) ? v : fallback;
+
+	static IEnumerable<KeyValue> ProxiesOf( VmtFile vmt, string name ) => vmt.Proxies.Where( p => p.Key.Equals( name, StringComparison.OrdinalIgnoreCase ) );
+
+	/// <summary>How fast a texture transform moves: a TextureScroll proxy, or LinearRamps feeding a TextureTransform.</summary>
+	static Vector2? ScrollRate( VmtFile vmt, string target )
 	{
-		foreach ( var proxy in vmt.Proxies )
+		foreach ( var proxy in ProxiesOf( vmt, "TextureScroll" ) )
 		{
-			if ( !proxy.Key.Equals( "TextureScroll", StringComparison.OrdinalIgnoreCase ) ) continue;
-			var target = proxy.Get( "texturescrollvar" ) ?? "";
-			if ( !target.Equals( "$basetexturetransform", StringComparison.OrdinalIgnoreCase ) ) continue;
-			var rate = float.TryParse( proxy.Get( "texturescrollrate", "0" ), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var r ) ? r : 0;
-			var angle = float.TryParse( proxy.Get( "texturescrollangle", "0" ), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var a ) ? a : 0;
-			var rad = angle * MathF.PI / 180f;
+			if ( !Named( proxy, "texturescrollvar", target ) ) continue;
+			var rate = Number( proxy, "texturescrollrate" );
+			var rad = Number( proxy, "texturescrollangle" ) * MathF.PI / 180f;
 			return new Vector2( MathF.Cos( rad ) * rate, MathF.Sin( rad ) * rate );
+		}
+		foreach ( var proxy in ProxiesOf( vmt, "TextureTransform" ) )
+		{
+			if ( !Named( proxy, "resultVar", target ) || proxy.Get( "translateVar" ) is not { Length: > 0 } offset ) continue;
+			var speed = Vector2.Zero;
+			foreach ( var ramp in ProxiesOf( vmt, "LinearRamp" ) )
+			{
+				if ( Named( ramp, "resultVar", offset + "[0]" ) ) speed.x = Number( ramp, "rate" );
+				if ( Named( ramp, "resultVar", offset + "[1]" ) ) speed.y = Number( ramp, "rate" );
+			}
+			if ( speed != Vector2.Zero ) return speed;
 		}
 		return null;
 	}
+
+	/// <summary>The middle of the range a Sine proxy moves a parameter through, if one does.</summary>
+	static float? SineMiddle( VmtFile vmt, string target )
+	{
+		foreach ( var proxy in ProxiesOf( vmt, "Sine" ) )
+			if ( Named( proxy, "resultVar", target ) ) return Math.Clamp( (Number( proxy, "sinemin" ) + Number( proxy, "sinemax", 1 )) / 2, 0, 1 );
+		return null;
+	}
+
+	/// <summary>A copy of a texture with opaque alpha, or null when its alpha is opaque already.</summary>
+	Texture WithoutAlpha( string name )
+	{
+		var key = "opaque:" + name;
+		lock ( sync )
+		{
+			if ( derived.TryGetValue( key, out var cached ) ) return cached;
+		}
+		Texture texture = null;
+		if ( ReadVtf( name ) is { HasAlpha: true, IsCubemap: false } vtf )
+		{
+			var rgba = TextureLoader.DecodeRgba( vtf );
+			for ( int i = 3; i < rgba.Length; i += 4 ) rgba[i] = 255;
+			texture = Texture.Create( vtf.Width, vtf.Height, ImageFormat.RGBA8888 ).WithName( key ).WithMips().WithData( rgba ).Finish();
+		}
+		lock ( sync ) derived[key] = texture;
+		return texture;
+	}
+
+	/// <summary>Linear luminance at which a texel is no longer treated as dark (see <see cref="DarkAlbedo"/>).</summary>
+	const float DarkLuminance = 0.08f;
+
+	/// <summary>
+	/// The base texture of a phong or environment mapped model whose dark parts would wash out. Source gives those
+	/// no reflection where the mask is black, while a physically based surface always reflects 4% of its surroundings,
+	/// more than a nearly black texel's own colour: a gun drawn almost black turns flat grey. Metalness, which the
+	/// shader reads from the colour's alpha, replaces that 4% with the texel's own colour, so it is raised where a
+	/// texel is both dark and masked. Null when too little of the texture is, and the plain texture is right.
+	/// With <paramref name="separate"/> it's the metalness alone, as a map of its own.
+	/// </summary>
+	Texture DarkAlbedo( VmtFile vmt, string baseName, bool separate )
+	{
+		if ( !vmt.Shader.StartsWith( "vertexlitgeneric", StringComparison.Ordinal ) ) return null;
+		bool phong = vmt.GetBool( "$phong" );
+		if ( !phong && vmt.GetString( "$envmap" ) is null ) return null;
+		bool inBase = phong ? vmt.GetBool( "$basemapalphaphongmask" ) : vmt.GetBool( "$basealphaenvmapmask" );
+		var normalName = inBase || !phong && !vmt.GetBool( "$normalmapalphaenvmapmask" ) ? null : vmt.GetString( "$bumpmap" ) ?? vmt.GetString( "$normalmap" );
+		if ( !inBase && normalName is null ) return null;
+
+		var key = $"dark:{baseName}:{normalName}:{inBase}:{phong}:{separate}";
+		lock ( sync )
+		{
+			if ( derived.TryGetValue( key, out var cached ) ) return cached;
+		}
+		Texture texture = null;
+		var vtf = ReadVtf( baseName );
+		var maskVtf = inBase ? vtf : ReadVtf( normalName );
+		if ( vtf is { IsCubemap: false } && maskVtf is not null )
+		{
+			var rgba = TextureLoader.DecodeRgba( vtf );
+			var mask = inBase ? rgba : TextureLoader.DecodeRgba( maskVtf );
+			int width = vtf.Width, height = vtf.Height, affected = 0;
+			for ( int y = 0; y < height; y++ )
+			{
+				int maskRow = y * maskVtf.Height / height * maskVtf.Width;
+				for ( int x = 0; x < width; x++ )
+				{
+					int i = (y * width + x) * 4;
+					float gloss = mask[(maskRow + x * maskVtf.Width / width) * 4 + 3] / 255f;
+					// $basealphaenvmapmask is inverted: opaque alpha means no reflection.
+					if ( inBase && !phong ) gloss = 1 - gloss;
+					float luminance = 0.2126f * Linear[rgba[i]] + 0.7152f * Linear[rgba[i + 1]] + 0.0722f * Linear[rgba[i + 2]];
+					float metal = (1 - gloss) * Math.Clamp( 1.5f - 1.5f * luminance / DarkLuminance, 0, 1 );
+					if ( metal > 0.5f ) affected++;
+					if ( separate )
+					{
+						rgba[i] = rgba[i + 1] = rgba[i + 2] = ToByte( metal );
+						rgba[i + 3] = 255;
+					}
+					else rgba[i + 3] = ToByte( metal );
+				}
+			}
+			if ( affected > width * height / 8 )
+				texture = Texture.Create( width, height, ImageFormat.RGBA8888 ).WithName( key ).WithMips().WithData( rgba ).Finish();
+		}
+		lock ( sync ) derived[key] = texture;
+		return texture;
+	}
+
+	/// <summary>sRGB bytes as linear light.</summary>
+	static readonly float[] Linear = Enumerable.Range( 0, 256 ).Select( i => i / 255f <= 0.04045f ? i / 255f / 12.92f : MathF.Pow( (i / 255f + 0.055f) / 1.055f, 2.4f ) ).ToArray();
 
 	/// <summary>
 	/// Source's specular response as a roughness value. Phong exponents map through the Blinn-Phong to GGX

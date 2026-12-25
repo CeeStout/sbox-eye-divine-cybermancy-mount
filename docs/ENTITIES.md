@@ -43,7 +43,7 @@ Regenerate the counts with [EntityInventory.cs](tests/EntityInventory.cs).
 | `info_artefact` | 207 | Session pickup and capture events without team scoring |
 | `keyframe_rope` | 203 | Visual effect |
 | `game_text` | 153 | HUD captions |
-| `EYEPoint_hack` | 144 | Deferred - hacking excluded |
+| `EYEPoint_hack` | 144 | Use hacks it at once, without the game's minigame |
 | `npc_jian_s` | 135 | Combat NPC prefab |
 | `logic_auto` | 132 | Map I/O |
 | `func_movelinear` | 131 | Motion or use, pauses when blocked by a player or NPC |
@@ -143,7 +143,7 @@ Regenerate the counts with [EntityInventory.cs](tests/EntityInventory.cs).
 | `eye_custmission` | 7 | Host event - custom mission display |
 | `trigger_danger` | 6 | Target detection and danger output |
 | `npc_deus_s` | 6 | Combat NPC prefab |
-| `func_clip_vphysics` | 5 | Invisible collision hull, no physics-only filter |
+| `func_clip_vphysics` | 5 | Stops props, but not players or shots |
 | `phys_hinge` | 5 | Native joint, break limits and output |
 | `point_EYEDestinyMaster` | 5 | Session master argument, no character selection UI |
 | `color_correction_volume` | 4 | Local RAW lookup table, distance or bounds weighting |

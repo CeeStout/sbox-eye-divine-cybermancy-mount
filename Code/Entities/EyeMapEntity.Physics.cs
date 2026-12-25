@@ -116,20 +116,35 @@ public sealed partial class EyeMapEntity
 		var a = logic.Find( Keys.Get( "attach1" ) ).FirstOrDefault()?.Subject;
 		var b = logic.Find( Keys.Get( "attach2" ) ).FirstOrDefault()?.Subject;
 		if ( !a.IsValid() && !b.IsValid() ) return;
+		// Without a second entity the joint holds to the world, for which its own object needs a body to anchor to.
+		// The joint is made once its bodies are set, so it's enabled last.
+		if ( !a.IsValid() || !b.IsValid() )
+		{
+			var anchor = GameObject.Components.GetOrCreate<Rigidbody>();
+			anchor.MotionEnabled = false;
+			anchor.Gravity = false;
+		}
 		if ( Kind == "phys_hinge" )
 		{
+			// hingeaxis is a second point on the axis; the engine's hinges turn about their up.
 			var axis = Keys.GetVector( "hingeaxis" ) - WorldPosition;
-			if ( axis.Length > 0.001f ) WorldRotation = Rotation.LookAt( axis.Normal );
-			var hinge = GameObject.Components.Create<HingeJoint>();
+			if ( axis.Length > 0.001f ) WorldRotation = Rotation.FromToRotation( Vector3.Up, axis.Normal );
+			var hinge = GameObject.Components.Create<HingeJoint>( false );
 			hinge.Friction = Keys.GetFloat( "hingefriction" );
 			joint = hinge;
 		}
-		else joint = GameObject.Components.Create<BallJoint>();
+		else joint = GameObject.Components.Create<BallJoint>( false );
 		joint.Body = a ?? b;
 		if ( a.IsValid() && b.IsValid() ) joint.AnchorBody = b;
+		// Left to itself the joint pulls the body's origin onto it, so both frames are given from where the map puts them.
+		var anchored = a.IsValid() && b.IsValid() ? b : GameObject;
+		joint.Attachment = Joint.AttachmentMode.LocalFrames;
+		joint.LocalFrame1 = anchored.WorldTransform.ToLocal( WorldTransform );
+		joint.LocalFrame2 = joint.Body.WorldTransform.ToLocal( WorldTransform );
 		joint.BreakForce = Keys.GetFloat( "forcelimit" );
 		joint.BreakTorque = Keys.GetFloat( "torquelimit" );
 		joint.OnBreak = () => Emit( "OnBreak" );
+		joint.Enabled = true;
 	}
 
 	void Blast( Vector3 center, float magnitude, float radius, bool damage, GameObject who )

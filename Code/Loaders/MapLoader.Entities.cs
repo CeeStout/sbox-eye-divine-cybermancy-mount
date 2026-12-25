@@ -17,6 +17,19 @@ internal sealed partial class MapLoader
 			or "func_smokevolume" or "func_vehicleclip" or "func_playerclip" or "func_combine_ball_spawner" or "func_no_build" or "func_respawnroom"
 			or "env_embers" or "func_fish_pool";
 
+	/// <summary>
+	/// Whether spawnflags make a brush entity one that nothing collides with: "Not Solid" on fans and other moving
+	/// parts, "Passable" on doors and trains. A door that's only passable to players (4) counts too: the game has
+	/// one, a swivelling camera.
+	/// </summary>
+	static bool PassableByFlag( string classname, int flags ) => classname switch
+	{
+		"func_rotating" => (flags & 64) != 0,
+		"func_movelinear" or "func_tracktrain" or "func_tanktrain" => (flags & 8) != 0,
+		"func_door" or "func_door_rotating" => (flags & (4 | 8)) != 0,
+		_ => false
+	};
+
 	void BuildBrushEntities( GameObject world, List<BspEntity> entities )
 	{
 		var parent = new GameObject( world, true, "brush entities" );
@@ -29,7 +42,9 @@ internal sealed partial class MapLoader
 			bool volume = EyeMapEntity.IsVolume( classname.ToLowerInvariant() );
 			bool visible = classname is not ("env_bubbles" or "eye_mortar_field") && !volume && !IsInvisibleBrushEntity( classname ) && entity.GetInt( "rendermode" ) != 10;
 			bool solid = classname is not ("func_smokevolume" or "func_dustmotes" or "env_bubbles" or "eye_mortar_field") && !volume && !classname.StartsWith( "trigger_", StringComparison.Ordinal ) && classname is not ("func_illusionary" or "func_areaportal" or "func_areaportalwindow")
-				&& entity.GetInt( "solid", 6 ) != 0 && entity.GetInt( "Solidity" ) != 1;
+				&& entity.GetInt( "Solidity" ) != 1 && !PassableByFlag( classname, entity.GetInt( "spawnflags" ) )
+				// A func_lod's Solid key means the opposite of a prop's: 0 is solid, 1 isn't.
+				&& (classname == "func_lod" ? entity.GetInt( "solid" ) == 0 : entity.GetInt( "solid", 6 ) != 0);
 
 			var go = new GameObject( parent, true, string.IsNullOrEmpty( entity.Get( "targetname" ) ) ? classname : $"{classname} {entity.Get( "targetname" )}" );
 			go.WorldPosition = entity.Origin;
@@ -63,7 +78,7 @@ internal sealed partial class MapLoader
 
 			// func_physbox simulates unless spawnflag 32768 (motion disabled); 4096 starts it asleep.
 			int flags = entity.GetInt( "spawnflags" );
-			bool dynamic = classname is "func_physbox" or "func_physbox_multiplayer" && (flags & 32768) == 0;
+			bool dynamic = classname is ("func_physbox" or "func_physbox_multiplayer") && (flags & 32768) == 0;
 			if ( solid && AddBrushCollision( go, index, dynamic ) && dynamic )
 			{
 				go.Components.Create<Rigidbody>().StartAsleep = (flags & 4096) != 0;
@@ -76,15 +91,23 @@ internal sealed partial class MapLoader
 	{
 		var builder = Model.Builder.WithName( $"{RuntimePath}/brush_{model}_collision.vmdl" );
 		int hulls = 0;
+		var barriers = new HashSet<BrushCollision.Barrier>();
+		bool propsOnly = go.Name.StartsWith( "func_clip_vphysics" );
 		foreach ( int brush in BrushCollision.ModelBrushes( bsp, model ) )
 		{
-			if ( !trigger && !go.Name.StartsWith( "func_clip_vphysics" ) && (bsp.Brushes[brush].Contents & BrushCollision.Blocking) == 0 ) continue;
+			var barrier = BrushCollision.BarrierOf( bsp.Brushes[brush].Contents );
+			if ( !trigger && !propsOnly && barrier is BrushCollision.Barrier.None or BrushCollision.Barrier.NpcClip ) continue;
 			var points = BrushCollision.Hull( bsp, brush );
 			if ( points is null ) continue;
 			builder.AddCollisionHull( points );
 			hulls++;
+			barriers.Add( barrier );
 		}
 		if ( hulls == 0 ) return false;
+		// "effect" is s&box's tag for what meets props and the world, but not players or shots.
+		if ( propsOnly ) go.Tags.Add( "effect", "nonav" );
+		// A breakable grate still has to be shot to break.
+		else if ( !trigger && barriers.Count == 1 && !go.Name.StartsWith( "func_breakable" ) ) go.Tags.Add( BrushCollision.Tags( barriers.First() ) );
 		var collision = builder.Create();
 		keepAlive.Add( collision );
 		var collider = go.Components.Create<ModelCollider>();
@@ -108,6 +131,19 @@ internal sealed partial class MapLoader
 		}
 		var model = Model.Load( $"mount://{Host.Ident}/{path}.vmdl" );
 		return model is { IsError: false } ? model : null;
+	}
+
+	readonly Dictionary<string, bool> grates = new( StringComparer.OrdinalIgnoreCase );
+
+	/// <summary>Whether a model's own contents (studiohdr_t.contents) are a grate's, as the game's wire fences are.</summary>
+	bool IsGrate( string sourcePath )
+	{
+		if ( grates.TryGetValue( sourcePath, out bool grate ) ) return grate;
+		var path = Content.GameContent.Normalize( sourcePath );
+		if ( !path.EndsWith( ".mdl", StringComparison.Ordinal ) ) path += ".mdl";
+		var header = Host.Content.Read( path );
+		return grates[sourcePath] = header is { Length: > 336 }
+			&& BrushCollision.BarrierOf( BitConverter.ToInt32( header, 332 ) ) == BrushCollision.Barrier.Grate;
 	}
 
 	void BuildStaticProps( GameObject world, SkyboxInfo sky )
@@ -138,6 +174,7 @@ internal sealed partial class MapLoader
 				var collider = go.Components.Create<ModelCollider>();
 				collider.Static = true;
 				collider.Model = model;
+				if ( IsGrate( prop.Model ) ) go.Tags.Add( "grate" );
 			}
 			stats.StaticProps++;
 		}
@@ -238,26 +275,28 @@ internal sealed partial class MapLoader
 	{
 		if ( entity.GetInt( "fogenable" ) == 0 ) return;
 		var go = new GameObject( world, true, "fog" );
-		SourceFog( go.Components.Create<Fog>(), entity );
+		SourceFog( go.Components.Create<Fog>(), entity, stats.Exposure );
 		stats.Fog = true;
 	}
 
 	/// <summary>
-	/// Source's fog, from an env_fog_controller or a sky_camera (they share their keys): linear from fogstart to
-	/// fogend along the view direction, up to fogmaxdensity, in fogcolor. With fogblend the colour runs from
-	/// fogcolor looking along fogdir to fogcolor2 looking away, as the game's client blends them. Source doesn't
-	/// fog the 2D sky, and its fog has no sun glare.
+	/// Source's fog, from an env_fog_controller or a sky_camera (they share their keys), from fogstart to fogend
+	/// along the view direction in fogcolor. Source's shaders square the fog amount, after limiting it to
+	/// fogmaxdensity, so it stays thin until close to its end. With fogblend the colour runs from fogcolor looking
+	/// along fogdir (or, with use_angles, against the entity's own angles) to fogcolor2 looking away, as the
+	/// game's client blends them. The fog colour is exposed like the rest of the picture. Source doesn't fog the
+	/// 2D sky, and its fog has no sun glare.
 	/// </summary>
-	static void SourceFog( Fog fog, BspEntity entity )
+	static void SourceFog( Fog fog, BspEntity entity, float exposure )
 	{
 		// Source's fog colours are gamma-space bytes; s&box blends fog in linear colour.
 		static float Linear( float c ) => MathF.Pow( Math.Clamp( c / 255f, 0, 1 ), 2.2f );
-		static Color Rgb( float[] c ) => c.Length >= 3 ? new Color( Linear( c[0] ), Linear( c[1] ), Linear( c[2] ) ) : new Color( 0.2f, 0.2f, 0.2f );
+		Color Rgb( float[] c ) => c.Length >= 3 ? new Color( Linear( c[0] ) * exposure, Linear( c[1] ) * exposure, Linear( c[2] ) * exposure ) : new Color( 0.03f, 0.03f, 0.03f );
 		fog.FogEnabled = entity.GetInt( "fogenable" ) != 0;
 		fog.DistanceEnabled = true;
 		fog.Mode = Sandbox.Rendering.FogMode.Distance;
 		fog.DistanceMetric = Sandbox.Rendering.FogDistanceMetric.ViewDepth;
-		fog.FalloffExponent = 1;
+		fog.FalloffExponent = 2;
 		fog.HeightEnabled = false;
 		fog.ColorSource = FogColorSource.Constant;
 		fog.Color = Rgb( entity.GetNumbers( "fogcolor" ) );
@@ -265,13 +304,14 @@ internal sealed partial class MapLoader
 		{
 			fog.DirectionalColorEnabled = true;
 			fog.SecondaryColor = Rgb( second );
-			var dir = entity.GetVector( "fogdir", Vector3.Forward );
+			var dir = entity.GetInt( "use_angles" ) != 0 ? -entity.Angles.Forward : entity.GetVector( "fogdir", Vector3.Forward );
 			fog.ColorDirection = dir.LengthSquared > 1e-6f ? dir.Normal : Vector3.Forward;
 		}
 		float start = entity.GetFloat( "fogstart", 0 );
 		float end = Math.Max( start + 1, entity.GetFloat( "fogend", 4000 ) );
 		fog.DistanceRange = new Vector2( start, end );
-		fog.MaximumOpacity = Math.Clamp( entity.GetFloat( "fogmaxdensity", 1 ), 0, 1 );
+		float density = Math.Clamp( entity.GetFloat( "fogmaxdensity", 1 ), 0, 1 );
+		fog.MaximumOpacity = density * density;
 		fog.SkyAffect = 0;
 		fog.SunLightingEnabled = false;
 	}
@@ -288,7 +328,7 @@ internal sealed partial class MapLoader
 		go.WorldScale = sky.Scale;
 		var fogObject = new GameObject( go, true, "3d skybox fog" );
 		var fog = fogObject.Components.Create<Fog>();
-		SourceFog( fog, sky.Camera );
+		SourceFog( fog, sky.Camera, stats.Exposure );
 		// Disabled, so it fogs only the skybox, which reads it through Skybox3D.FogOverride.
 		fog.Enabled = false;
 		go.Components.Create<Skybox3D>().FogOverride = fog;
@@ -379,6 +419,7 @@ internal sealed partial class MapLoader
 			var collider = go.Components.Create<ModelCollider>();
 			collider.Static = !dynamic && entity.ClassName != "prop_door_rotating";
 			collider.Model = model;
+			if ( IsGrate( entity.Get( "model" ) ) ) go.Tags.Add( "grate" );
 			if ( dynamic )
 			{
 				var body = go.Components.Create<Rigidbody>();
@@ -399,11 +440,13 @@ internal sealed partial class MapLoader
 	}
 
 	/// <summary>
-	/// The baked lights, as real-time lights for models (the world itself shows its lightmaps). Source light
+	/// The baked lights, as real-time lights. The lightmaps and the ambient probes already hold their light, so
+	/// where a map has probes these only add highlights to models; otherwise they light them too. Source light
 	/// intensities don't map one to one onto s&amp;box's, so brightness and range are approximations.
 	/// </summary>
 	void AddLights( GameObject world )
 	{
+		var contribution = AmbientProbes.Available( bsp ) ? Light.LightContribution.Specular : Light.LightContribution.Diffuse | Light.LightContribution.Specular;
 		if ( bsp.WorldLights.Length == 0 ) return;
 		var parent = new GameObject( world, true, "lights" );
 		const int maxLights = 256;
@@ -433,6 +476,7 @@ internal sealed partial class MapLoader
 				spot.ConeOuter = MathF.Acos( Math.Clamp( light.StopDot2, -1, 1 ) ) * 180f / MathF.PI;
 				spot.ConeInner = MathF.Acos( Math.Clamp( light.StopDot, -1, 1 ) ) * 180f / MathF.PI;
 				spot.Shadows = false;
+				spot.Contribution = contribution;
 			}
 			else
 			{
@@ -441,6 +485,7 @@ internal sealed partial class MapLoader
 				point.Intensity = intensity;
 				point.Radius = range;
 				point.Shadows = false;
+				point.Contribution = contribution;
 			}
 			stats.Lights++;
 		}
@@ -456,10 +501,12 @@ internal sealed partial class MapLoader
 			directional.LightColor = max > 0 ? new Color( sun.Intensity.x / max, sun.Intensity.y / max, sun.Intensity.z / max ) : Color.White;
 			// The skybox is far away and small: its sun lights it but needn't cast shadows.
 			directional.Shadows = !skyboxOnly;
+			directional.Contribution = contribution;
 			stats.Lights++;
 		}
+		// The probes hold the sky's light too.
 		var ambient = bsp.WorldLights.FirstOrDefault( l => l.Type == 5 );
-		if ( ambient.Type == 5 )
+		if ( ambient.Type == 5 && !AmbientProbes.Available( bsp ) )
 		{
 			var go = new GameObject( parent, true, "ambient" );
 			var amb = go.Components.Create<AmbientLight>();
@@ -482,10 +529,25 @@ internal sealed partial class MapLoader
 		return Math.Clamp( d, 64, 4096 );
 	}
 
+	/// <summary>
+	/// Source shows the exposed light as it is, clipped at white. The games' cameras put a film curve over it that
+	/// crushes the dark this game is mostly made of, and adapt to it on top of the map's own exposure. A volume
+	/// over the whole map replaces both; the Sandbox game's default gives way to one.
+	/// </summary>
+	static void AddTonemapping( GameObject world )
+	{
+		var go = new GameObject( world, true, "tonemapping" );
+		var volume = go.Components.Create<PostProcessVolume>();
+		volume.SceneVolume = new Sandbox.Volumes.SceneVolume { Type = Sandbox.Volumes.SceneVolume.VolumeTypes.Infinite };
+		var tonemapping = go.Components.Create<Tonemapping>();
+		tonemapping.Mode = Tonemapping.TonemappingMode.Linear;
+		tonemapping.AutoExposureEnabled = false;
+	}
+
 	/// <summary>Leaf ambient lighting as a light probe volume, so models are lit by their surroundings as in Source.</summary>
 	void BuildAmbient( GameObject world )
 	{
-		var probes = AmbientProbes.Build( bsp, stats.Exposure );
+		var probes = AmbientProbes.Build( bsp, stats.Exposure, area => skyInfo is null || !Elsewhere( area == skyInfo.Area ) );
 		if ( probes is null ) return;
 		// Named, so the serialized scene finds the texture again while the loader keeps it alive.
 		var texture = probes.CreateTexture( $"{RuntimePath}/ambient_probes.vtex" );
@@ -509,7 +571,8 @@ internal sealed partial class MapLoader
 
 		// Not anonymous: the built scene is serialized and the sky component finds its material again by name.
 		var material = Material.Create( $"{RuntimePath}/sky_{skyname}.vmat", "shaders/sky.shader", anonymous: false );
-		material.SetFeature( "F_TEXTURE_FORMAT2", 1 );
+		// Linear half floats, so skies keep the brightness their HDR textures have.
+		material.SetFeature( "F_TEXTURE_FORMAT2", 0 );
 		material.Set( "SkyTexture", cube );
 		material.Set( "g_tSkyTexture", cube );
 		keepAlive.Add( material );
@@ -531,7 +594,7 @@ internal sealed partial class MapLoader
 	{
 		// Source's faces, in the cube's +X -X +Y -Y +Z -Z order.
 		string[] suffix = ["rt", "lf", "bk", "ft", "up", "dn"];
-		var faces = new (VtfFile Vtf, bool CompressedHdr)[6];
+		var faces = new (VtfFile Vtf, SkyEncoding Encoding)[6];
 		int size = 0;
 		for ( int i = 0; i < 6; i++ )
 		{
@@ -539,64 +602,88 @@ internal sealed partial class MapLoader
 			if ( faces[i].Vtf is null ) return null;
 			size = Math.Max( size, Math.Max( faces[i].Vtf.Width, faces[i].Vtf.Height ) );
 		}
-		size = Math.Min( size, 2048 );
-		var data = new byte[6][];
+		size = Math.Min( size, 1024 );
+		var data = new byte[size * size * 8 * 6];
 		for ( int i = 0; i < 6; i++ )
 		{
-			var (vtf, compressed) = faces[i];
-			var rgba = TextureLoader.DecodeRgba( vtf );
-			if ( compressed ) ExpandCompressedHdr( rgba );
-			data[i] = Reorient( FitFace( rgba, vtf.Width, vtf.Height, size, side: i < 4 ), size, i );
+			var (vtf, encoding) = faces[i];
+			var texels = SkyTexels( vtf, encoding, stats.Exposure );
+			Reorient( FitFace( texels, vtf.Width, vtf.Height, size, side: i < 4 ), size, i, data.AsSpan( i * size * size * 8 ) );
 		}
-		return TextureLoader.CreateCube( data, size, $"{RuntimePath}/sky_{skyname}" );
+		return Texture.CreateCube( size, size, ImageFormat.RGBA16161616F ).WithName( $"{RuntimePath}/sky_{skyname}" ).WithMips( 1 ).WithData( data ).Finish();
 	}
 
+	/// <summary>How a sky texture stores its light.</summary>
+	enum SkyEncoding { Srgb, Hdr, Compressed }
+
 	/// <summary>
-	/// The first sky texture of a face material that the game actually has. E.Y.E.'s sky materials often
-	/// name an LDR $basetexture that was never shipped next to the HDR one that was.
+	/// The best sky texture of a face material that the game actually has: Source draws the HDR one in HDR maps.
+	/// E.Y.E.'s sky materials often name an LDR $basetexture that was never shipped next to the HDR one that was.
 	/// </summary>
-	(VtfFile, bool)? SkyFace( string material )
+	(VtfFile, SkyEncoding)? SkyFace( string material )
 	{
 		var vmt = materials.GetVmt( material );
 		if ( vmt is null ) return null;
-		foreach ( var (key, compressed) in new[] { ("$basetexture", false), ("$hdrbasetexture", false), ("$hdrcompressedtexture", true) } )
+		var keys = new List<(string, SkyEncoding)> { ("$hdrcompressedtexture", SkyEncoding.Compressed), ("$hdrbasetexture", SkyEncoding.Hdr) };
+		keys.Insert( bsp.HdrLighting ? 2 : 0, ("$basetexture", SkyEncoding.Srgb) );
+		foreach ( var (key, encoding) in keys )
 		{
 			var texture = vmt.GetString( key );
 			if ( texture is null ) continue;
 			var bytes = pak.Read( MaterialFactory.TexturePath( texture ) );
 			if ( bytes is null ) continue;
-			try { return (VtfFile.Read( bytes ), compressed); }
+			try
+			{
+				var vtf = VtfFile.Read( bytes );
+				return (vtf, vtf.Format == VtfFormat.RGBA16161616F ? SkyEncoding.Hdr : encoding == SkyEncoding.Hdr ? SkyEncoding.Srgb : encoding);
+			}
 			catch { }
 		}
 		return null;
 	}
 
 	/// <summary>
-	/// Compressed HDR sky textures keep a scale in alpha: colour = rgb * a * 16. Faces whose alpha is
-	/// fully opaque everywhere don't use it (some are plain DXT5 exports) and are left as they are.
-	/// The result is clamped, since the cube is 8 bits per channel.
+	/// A sky face as linear half floats, exposed as the map is. Compressed HDR textures hold linear light as
+	/// colour * alpha * 8; the ones whose alpha is opaque throughout don't use it (some are plain DXT5 exports).
 	/// </summary>
-	static void ExpandCompressedHdr( byte[] rgba )
+	static Half[] SkyTexels( VtfFile vtf, SkyEncoding encoding, float exposure )
 	{
-		long alpha = 0;
-		for ( int i = 3; i < rgba.Length; i += 4 ) alpha += rgba[i];
-		if ( alpha >= 250L * (rgba.Length / 4) ) return;
-		for ( int i = 0; i < rgba.Length; i += 4 )
+		var result = new Half[vtf.Width * vtf.Height * 4];
+		if ( encoding == SkyEncoding.Hdr )
 		{
-			float scale = rgba[i + 3] * 16f / 255f;
-			for ( int c = 0; c < 3; c++ ) rgba[i + c] = (byte)Math.Min( 255f, rgba[i + c] * scale + 0.5f );
-			rgba[i + 3] = 255;
+			var image = vtf.GetImage( 0 );
+			for ( int i = 0; i < result.Length && i * 2 + 1 < image.Length; i++ )
+			{
+				float v = (float)BitConverter.UInt16BitsToHalf( (ushort)(image[i * 2] | image[i * 2 + 1] << 8) );
+				result[i] = i % 4 == 3 ? (Half)1f : (Half)Math.Clamp( float.IsFinite( v ) ? v * exposure : 0, 0, 1000 );
+			}
+			return result;
 		}
+		var rgba = TextureLoader.DecodeRgba( vtf );
+		if ( encoding == SkyEncoding.Compressed )
+		{
+			long alpha = 0;
+			for ( int i = 3; i < rgba.Length; i += 4 ) alpha += rgba[i];
+			if ( alpha >= 250L * (rgba.Length / 4) ) encoding = SkyEncoding.Srgb;
+		}
+		for ( int i = 0; i + 3 < rgba.Length; i += 4 )
+		{
+			float scale = exposure * rgba[i + 3] * 8f / (255f * 255f);
+			for ( int c = 0; c < 3; c++ )
+				result[i + c] = (Half)(encoding == SkyEncoding.Compressed ? rgba[i + c] * scale : MathF.Pow( rgba[i + c] / 255f, 2.2f ) * exposure);
+			result[i + 3] = (Half)1f;
+		}
+		return result;
 	}
 
 	/// <summary>
 	/// Scale a sky face to the cube's size. Side faces are often half height: the image is the upper half
 	/// of the face and its last row continues below the horizon.
 	/// </summary>
-	static byte[] FitFace( byte[] rgba, int w, int h, int size, bool side )
+	static Half[] FitFace( Half[] rgba, int w, int h, int size, bool side )
 	{
 		if ( w == size && h == size ) return rgba;
-		var result = new byte[size * size * 4];
+		var result = new Half[size * size * 4];
 		bool half = side && w == h * 2;
 		int coveredRows = half ? size / 2 : size;
 		for ( int y = 0; y < size; y++ )
@@ -617,14 +704,13 @@ internal sealed partial class MapLoader
 	static readonly (int U, int V)[] SourceFaceAxes = [(-2, -3), (2, -3), (1, -3), (-1, -3), (-2, 1), (-2, -1)];
 	static readonly (int U, int V)[] CubeFaceAxes = [(-3, -2), (3, -2), (1, 3), (1, -3), (1, -2), (-1, -2)];
 
-	/// <summary>Resample a Source sky face so it lands in cube face <paramref name="face"/> the right way round.</summary>
-	static byte[] Reorient( byte[] rgba, int size, int face )
+	/// <summary>Write a Source sky face so it lands in cube face <paramref name="face"/> the right way round.</summary>
+	static void Reorient( Half[] rgba, int size, int face, Span<byte> into )
 	{
 		var (su, sv) = SourceFaceAxes[face];
 		var (cu, cv) = CubeFaceAxes[face];
 		// Component of a cube axis along a Source axis: +1, -1 or 0.
 		static int Dot( int a, int b ) => Math.Abs( a ) != Math.Abs( b ) ? 0 : Math.Sign( a ) * Math.Sign( b );
-		var result = new byte[rgba.Length];
 		for ( int y = 0; y < size; y++ )
 		{
 			for ( int x = 0; x < size; x++ )
@@ -634,10 +720,15 @@ internal sealed partial class MapLoader
 				int ux = Dot( cu, su ) * cx + Dot( cv, su ) * cy;
 				int uy = Dot( cu, sv ) * cx + Dot( cv, sv ) * cy;
 				int sx = (ux + size - 1) / 2, sy = (uy + size - 1) / 2;
-				Array.Copy( rgba, (sy * size + sx) * 4, result, (y * size + x) * 4, 4 );
+				for ( int c = 0; c < 4; c++ )
+				{
+					ushort bits = BitConverter.HalfToUInt16Bits( rgba[(sy * size + sx) * 4 + c] );
+					int at = ((y * size + x) * 4 + c) * 2;
+					into[at] = (byte)bits;
+					into[at + 1] = (byte)(bits >> 8);
+				}
 			}
 		}
-		return result;
 	}
 }
 

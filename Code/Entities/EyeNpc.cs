@@ -7,9 +7,9 @@ namespace EyeMount.Entities;
 /// <summary>
 /// An E.Y.E. character or creature on the engine's combat NPC: it searches for hostiles, closes to its
 /// weapon's range, fires in bursts, takes cover and ragdolls on death. E.Y.E.'s factions ("crews" in its
-/// FGD: Federal, Jian, Culter, Bandits, Streum) are kept apart: each crew sticks together and is hostile to the
-/// others. The players' crew (Culter unless the map's point_EYEFaction says Jian) is on their side; the rest
-/// attack them. Maps change this per NPC (its "My Crew" and relationship keys) and with relationship entities.
+/// FGD: Federal, Jian, Culter, Bandits, Streum) feel about each other as the game's code sets them: the two
+/// halves of the Secreta, Jian and Culter, like each other and the players and hate the rest; the Federals side
+/// with citizens; bandits and the Streum have no friends. Maps change this per NPC (its "My Crew" and relationship keys) and with relationship entities.
 /// It voices the game's pain, death, alert and idle sound scripts.
 /// </summary>
 [Title( "E.Y.E. NPC" ), Category( "E.Y.E." ), Icon( "smart_toy" )]
@@ -86,23 +86,22 @@ public sealed class EyeNpc : BaseCombatNpc
 		ResetRelationships();
 	}
 
-	/// <summary>The crew players belong to: point_EYEFaction's choice, Culter by default as in the campaign.</summary>
-	string PlayersCrew => Scene?.GetAllComponents<EyeMapLogic>().FirstOrDefault()?.PlayerFaction == 2 ? "eye_jian" : "eye_culter";
+	/// <summary>The players' order: Culter and Jian, whichever of them point_EYEFaction puts the players in.</summary>
+	static readonly string[] Secreta = ["eye_culter", "eye_jian"];
 
 	protected override void SetupRelationships()
 	{
-		bool friendly = !HostileToPlayers || Faction == Factions.Ally || string.Equals( Faction, PlayersCrew, StringComparison.OrdinalIgnoreCase );
+		bool secreta = Secreta.Contains( Faction, StringComparer.OrdinalIgnoreCase );
+		bool friendly = !HostileToPlayers || Faction == Factions.Ally || secreta;
 		var stance = friendly ? Disposition.Friendly : Disposition.Hostile;
 		SetRelationship( Factions.Player, stance );
 		SetRelationship( Factions.Ally, stance );
-		SetRelationship( Factions.Citizen, Disposition.Hostile );
+		bool federal = string.Equals( Faction, "eye_federal", StringComparison.OrdinalIgnoreCase );
+		SetRelationship( Factions.Citizen, federal ? Disposition.Friendly : secreta ? Disposition.Neutral : Disposition.Hostile );
 		SetRelationship( Factions.Enemy, Disposition.Hostile );
 		SetRelationship( Factions.Monster, Disposition.Hostile );
 		foreach ( var crew in Crews )
-			if ( !crew.Equals( Faction, StringComparison.OrdinalIgnoreCase ) ) SetRelationship( crew, Disposition.Hostile );
-		// The players' crew fights alongside them: whoever is hostile to players is hostile to it.
-		if ( !friendly ) SetRelationship( PlayersCrew, Disposition.Hostile );
-		else if ( !string.Equals( Faction, PlayersCrew, StringComparison.OrdinalIgnoreCase ) ) SetRelationship( PlayersCrew, Disposition.Friendly );
+			SetRelationship( crew, friendly && Secreta.Contains( crew ) ? Disposition.Friendly : Disposition.Hostile );
 		// A crew sticks together.
 		if ( !string.IsNullOrEmpty( Faction ) ) SetRelationship( Faction, Disposition.Friendly );
 		foreach ( var (faction, code) in MapStances ) MapStance( faction, code );
@@ -123,7 +122,7 @@ public sealed class EyeNpc : BaseCombatNpc
 			var from = WorldPosition + Vector3.Up * 24;
 			var tr = Scene.Trace.Ray( from, from + Vector3.Down * (24 + MaxSpawnDrop) )
 				.IgnoreGameObjectHierarchy( GameObject )
-				.WithoutTags( "npc", "player", "trigger", "ragdoll" )
+				.WithoutTags( "npc", "player", "trigger", "ragdoll", "playerclip" )
 				.Run();
 			if ( tr.Hit && !tr.StartedSolid ) WorldPosition = tr.EndPosition;
 		}

@@ -25,6 +25,18 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	[Property, Feature( "Melee" )] public float MeleeDelay { get; set; } = 0.6f;
 	[Property, Feature( "Melee" )] public SoundEvent MeleeSound { get; set; }
 
+	/// <summary>
+	/// Above 0, holding Attack1 draws the blade back and letting go swings it; held this many seconds, the swing is
+	/// charged. Attack2 calls it off. NPCs swing at once.
+	/// </summary>
+	[Property, Feature( "Melee" )] public float ChargeTime { get; set; }
+
+	/// <summary>How much harder a charged swing hits.</summary>
+	[Property, Feature( "Melee" )] public float ChargeDamageScale { get; set; } = 2f;
+
+	/// <summary>Heard by the holder once the swing is charged.</summary>
+	[Property, Feature( "Melee" )] public SoundEvent ChargeSound { get; set; }
+
 	/// <summary>Holding Attack2 raises the blade to block (E.Y.E.'s parade): no swings, and less damage from the front.</summary>
 	[Property, Feature( "Melee" )] public bool CanBlock { get; set; }
 
@@ -67,6 +79,34 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	/// <summary>Bullet spread while aiming, as a fraction of the hip-fire spread (mount default).</summary>
 	[Property, Feature( "Handling" )] public float AimSpreadScale { get; set; } = 0.5f;
 
+	/// <summary>
+	/// How far a player's shots stray, by stance and sustained fire. Without it, and for NPCs, shots stray by
+	/// <see cref="BaseCombatWeapon.Ballistics"/>.
+	/// </summary>
+	[Property, Feature( "Handling" )] public EyeSpread Spread { get; set; }
+
+	/// <summary>Seconds between shots in an NPC's hands; 0 keeps the player's rate.</summary>
+	[Property, Feature( "Handling" )] public float NpcDelay { get; set; }
+
+	/// <summary>Rounds fired, and used, by each shot, and by each in the second mode.</summary>
+	[Property, Feature( "Handling" )] public int Volley { get; set; } = 1;
+	[Property, Feature( "Handling" )] public int AltVolley { get; set; } = 1;
+
+	/// <summary>Above 0, the weapon launches an <see cref="EyeProjectile"/> at this speed instead of firing bullets.</summary>
+	[Property, Feature( "Projectile" )] public float ProjectileSpeed { get; set; }
+	/// <summary>Its speed when fired under water, when it differs.</summary>
+	[Property, Feature( "Projectile" )] public float ProjectileWaterSpeed { get; set; }
+	[Property, Feature( "Projectile" )] public float ProjectileGravity { get; set; }
+	/// <summary>Above 0, it sticks to what it hits and goes off once somebody comes this near.</summary>
+	[Property, Feature( "Projectile" )] public float ProjectileProximity { get; set; }
+	[Property, Feature( "Projectile" )] public float ProjectileLifetime { get; set; }
+	[Property, Feature( "Projectile" )] public Model ProjectileModel { get; set; }
+	[Property, Feature( "Projectile" )] public float BlastRadius { get; set; }
+	[Property, Feature( "Projectile" )] public SoundEvent BlastSound { get; set; }
+
+	/// <summary>Above 0, a blow that lands also explodes, this far around (the Arrancadora).</summary>
+	[Property, Feature( "Melee" )] public float MeleeBlastRadius { get; set; }
+
 	/// <summary>The second fire mode, switched with Use (E) when not looking at something usable.</summary>
 	[Property, Feature( "Handling" )] public EyeFireMode FireMode { get; set; }
 
@@ -108,6 +148,18 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	/// <summary>Shots fired since the trigger was last released, for the view model's recoil sequences.</summary>
 	public int ShotsFired { get; private set; }
 
+	/// <summary>True while a blade is held back for a swing (see <see cref="ChargeTime"/>).</summary>
+	public bool Charging { get; private set; }
+
+	/// <summary>True once letting go would swing a charged blow.</summary>
+	public bool Charged => Charging && sinceCharging >= ChargeTime;
+
+	/// <summary>True while the swing being shown is a charged one. Set on the swinger only.</summary>
+	public bool LastSwingCharged { get; private set; }
+
+	TimeSince sinceCharging;
+	bool chargeHeard;
+
 	/// <summary>True while the blade is raised to block.</summary>
 	[Sync] public bool Blocking { get; set; }
 
@@ -115,34 +167,65 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	public EyeHand ShotHand { get; private set; }
 
 	bool InNoFireZone => Holder?.GameObject?.GetComponent<EyeFireBlock>()?.Blocked == true;
-	public override bool CanPrimaryAttack() => !InNoFireZone && !Blocking && base.CanPrimaryAttack();
+	public override bool CanPrimaryAttack() => !InNoFireZone && !Blocking && !Charging && base.CanPrimaryAttack();
 
 	EyeViewModel EyeView => ViewModel.IsValid() ? ViewModel.GetComponentInChildren<EyeViewModel>( true ) : null;
 
 	bool baseAutomatic;
 	float baseDelay = -1;
 	int volleyPellet;
-	bool modeApplied;
+	bool modeApplied, npcApplied;
 
 	public override void PrimaryAttack()
 	{
 		if ( PrimaryMelee )
 		{
+			if ( ChargeTime > 0 && Owner.IsValid() && !HeldByNpc )
+			{
+				StartCharging();
+				return;
+			}
 			Swing();
 			SetNextPrimaryFire( MeleeDelay );
 			return;
 		}
 		LastAttackWasMelee = false;
+		if ( ProjectileSpeed > 0 )
+		{
+			LaunchProjectile();
+			return;
+		}
 		bool both = AltMode && FireMode == EyeFireMode.Double && IsHeld && Clip1 >= 2;
+		int volley = both ? 2 : AltMode ? AltVolley : Volley;
 		ShotHand = both ? EyeHand.Both : EyeHand.Main;
 		try
 		{
-			if ( both ) FireVolley( 2 );
+			if ( volley > 1 && IsHeld && Clip1 >= volley ) FireVolley( volley );
 			else base.PrimaryAttack();
 		}
 		finally { ShotHand = EyeHand.Main; }
+		AfterShot( both ? 2 : 1 );
+	}
+
+	void AfterShot( int kicks )
+	{
 		ShotsFired++;
-		AddKick( both ? 2 : 1 );
+		AddKick( kicks );
+		if ( Spread is not null && Owner is { } player && player.IsValid() ) strayed = Spread.Fired( strayed, AimLevel > 0, player.IsDucking );
+	}
+
+	/// <summary>Launch a projectile from the eyes, as the game does, so it goes where the sights point.</summary>
+	void LaunchProjectile()
+	{
+		LastAttackWasMelee = false;
+		if ( IsHeld && !TakePrimaryAmmo() ) return;
+		TimeSinceShoot = 0f;
+		var ray = AimRay;
+		var angle = MathF.Max( 0, CurrentSpread.x * 0.5f );
+		var direction = Rotation.LookAt( ray.Forward ) * Rotation.From( Random.Shared.Float( -angle, angle ), Random.Shared.Float( -angle, angle ), 0 );
+		EyeProjectile.Launch( this, ray.Position, direction );
+		ShootEffects();
+		AfterShot( 1 );
 	}
 
 	/// <summary>Both barrels or both guns at once: the base shot, with <paramref name="shots"/> times the pellets and ammo.</summary>
@@ -200,17 +283,66 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 		ShotHand = EyeHand.Offhand;
 		try { ShootEffects( effects ); }
 		finally { ShotHand = EyeHand.Main; }
-		AddKick( 1 );
+		AfterShot( 1 );
 	}
 
-	void Swing()
+	void StartCharging()
 	{
+		Charging = true;
+		chargeHeard = false;
+		sinceCharging = 0;
+		EyeView?.SetCharge( true );
+	}
+
+	/// <summary>Swing once Attack1 is let go, charged if it was held long enough, or call it off on Attack2.</summary>
+	void UpdateCharging()
+	{
+		if ( !Charging ) return;
+		if ( Charged && !chargeHeard )
+		{
+			chargeHeard = true;
+			if ( ChargeSound is not null ) GameObject.PlaySound( ChargeSound );
+		}
+		if ( Input.Down( "attack1" ) && !Input.Down( "attack2" ) && !InNoFireZone ) return;
+		bool swings = !Input.Down( "attack2" ) && !InNoFireZone, charged = Charged;
+		StopCharging( idle: !swings );
+		if ( swings ) Swing( charged );
+		SetNextPrimaryFire( MeleeDelay );
+	}
+
+	void StopCharging( bool idle )
+	{
+		if ( !Charging ) return;
+		Charging = false;
+		EyeView?.SetCharge( false, idle );
+	}
+
+	void Swing( bool charged = false )
+	{
+		LastSwingCharged = charged;
+		float damage = MeleeDamage * (charged ? ChargeDamageScale : 1);
 		LastAttackWasMelee = true;
 		TimeSinceShoot = 0f;
 		var ray = AimRay;
-		var tr = ShootBullet( MeleeRange, 8f, MeleeDamage, 400f, new TagSet { "melee" } );
+		var tr = ShootBullet( MeleeRange, 8f, damage, 400f, new TagSet { "melee" } );
 		// Origin marks the shot as a swing on every peer: guns leave it null, so their muzzle is used.
 		ShootEffects( new ShotEffect( tr.Hit ? tr.EndPosition : default, tr.Hit, tr.Normal, tr.GameObject, tr.Surface, ray.Position ) );
+		if ( MeleeBlastRadius <= 0 || !tr.Hit ) return;
+		// The hammer's blast takes in everyone near the blow but its wielder and whoever it struck.
+		BlastEffects( tr.EndPosition, tr.Normal );
+		EyeProjectile.Blast( Scene, tr.EndPosition + tr.Normal * 4, MeleeBlastRadius, damage, Holder?.GameObject, GameObject, Holder?.GameObject?.Root, tr.GameObject );
+	}
+
+	[Rpc.Broadcast]
+	void BlastEffects( Vector3 position, Vector3 normal ) => EyeProjectile.Effects( Scene, position, normal, BlastSound );
+
+	/// <summary>The spread the last shots left, as the sine of its half angle.</summary>
+	float strayed;
+
+	void UpdateSpread()
+	{
+		if ( Spread is null || Owner is not { } player || !player.IsValid() ) return;
+		strayed = Spread.Settle( strayed, player, AimLevel > 0, Time.Delta );
 	}
 
 	protected override void OnShootEffects( ShotEffect shot )
@@ -258,6 +390,7 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 		// The mode is synced, its fire rate isn't: a gun dropped in its second mode comes to another player with it.
 		if ( modeApplied != AltMode ) ApplyMode();
 		DecayPunch( Time.Delta );
+		UpdateSpread();
 		if ( !Input.Down( "attack1" ) ) ShotsFired = 0;
 
 		// E.Y.E. switches fire modes on its own key; here it is Use (E), left to doors and buttons when one is
@@ -268,6 +401,8 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 		{
 			if ( AimZoom.Count > 0 && !IsReloading && !Lowered ) SetAim( (AimLevel + 1) % (AimZoom.Count + 1) );
 		}
+
+		UpdateCharging();
 
 		var player = Owner;
 		bool block = CanBlock && Input.Down( "attack2" ) && !IsReloading && NextPrimaryFire <= 0;
@@ -305,6 +440,8 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 		EyeView?.SetPose( AimLevel, Lowered );
 	}
 
+	bool HeldByNpc => Holder is Sandbox.Npcs.BaseNpc;
+
 	void SetAltMode( bool alt )
 	{
 		AltMode = alt;
@@ -316,10 +453,18 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	void ApplyMode()
 	{
 		bool alt = modeApplied = AltMode;
+		npcApplied = HeldByNpc;
 		if ( baseDelay < 0 ) { baseDelay = PrimaryDelay; baseAutomatic = PrimaryAutomatic; }
+		if ( npcApplied )
+		{
+			// NPCs fire at their own rate, in the first mode.
+			PrimaryAutomatic = baseAutomatic;
+			PrimaryDelay = NpcDelay > 0 ? NpcDelay : baseDelay;
+			return;
+		}
 		bool single = alt && FireMode == EyeFireMode.Single;
-		bool rate = alt && FireMode is EyeFireMode.Single or EyeFireMode.Rate or EyeFireMode.Double;
-		PrimaryAutomatic = !single && baseAutomatic;
+		bool rate = alt && FireMode is EyeFireMode.Single or EyeFireMode.Rate or EyeFireMode.Double or EyeFireMode.Auto;
+		PrimaryAutomatic = alt && FireMode == EyeFireMode.Auto || !single && baseAutomatic;
 		PrimaryDelay = rate && AltDelay > 0 ? AltDelay : baseDelay;
 	}
 
@@ -405,7 +550,16 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 		if ( sinceLoopShot > PrimaryDelay + slack || !IsHeld ) StopLoop( tail: true );
 	}
 
-	public override Vector2 CurrentSpread => base.CurrentSpread * (AimLevel > 0 ? AimSpreadScale : 1f);
+	public override Vector2 CurrentSpread
+	{
+		get
+		{
+			if ( Spread is null || HeldByNpc || !Owner.IsValid() ) return base.CurrentSpread * (AimLevel > 0 ? AimSpreadScale : 1f);
+			// The game's spread is the sine of half its angle; the engine's is the full angle.
+			float angle = 2f * MathF.Asin( Math.Clamp( strayed, 0, 1 ) ) * 180f / MathF.PI;
+			return new Vector2( angle, angle );
+		}
+	}
 
 	// The reload leaves the sight and the lowered pose at once: their transitions would play over it.
 	protected override void OnReloadStarted()
@@ -425,7 +579,9 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	/// </summary>
 	protected override SceneTrace BulletTrace( Ray ray, float distance, float radius )
 	{
-		var trace = base.BulletTrace( ray, distance, radius );
+		// Source's shots go through grates and clip brushes; a blade stops at a grate.
+		var trace = base.BulletTrace( ray, distance, radius ).WithoutTags( "playerclip" );
+		if ( !LastAttackWasMelee ) trace = trace.WithoutTags( "grate" );
 		for ( int i = 0; i < 4; i++ )
 		{
 			var tr = trace.Run();
@@ -457,8 +613,10 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 		AimLevel = 0;
 		Lowered = false;
 		if ( !IsProxy ) Blocking = false;
+		StopCharging( idle: false );
 		punch = punchVelocity = default;
 		zoom = 1;
+		strayed = 0;
 	}
 
 	// ---- View kick ------------------------------------------------------------------------------------------
@@ -524,6 +682,8 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 		if ( holder is null ) return;
 
 		var (parent, local, follow) = Attachment( holder );
+		// Nothing to hold it with: better unseen than lying at the holder's feet.
+		if ( parent is null ) return;
 		WorldModel = WorldModelPrefab.Clone( new CloneConfig { Parent = parent, StartEnabled = true, Transform = local } );
 		WorldModel.Flags |= GameObjectFlags.NotSaved | GameObjectFlags.NotNetworked;
 		followBone = follow;
@@ -548,10 +708,15 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 				return (holder.GameObject, HandOffset, bones[i].Name);
 			}
 		}
+		// Another Source character: its right hand is the same bone under another rig's name.
+		if ( bones is not null && !string.IsNullOrEmpty( HandBone ) )
+			for ( int i = 0; i < bones.Count; i++ )
+				if ( bones[i].Name.EndsWith( "Bip01_R_Hand", StringComparison.OrdinalIgnoreCase ) )
+					return holder.GetBoneObject( i ) is { } other ? (other, HandOffset, null) : (holder.GameObject, HandOffset, bones[i].Name);
 		if ( holder.GetBoneObject( HoldBone ) is { } hold ) return (hold, HoldCorrection.ToWorld( HandOffset ), null);
 		if ( bones is not null && bones.Any( b => b.Name.Equals( HoldBone, StringComparison.OrdinalIgnoreCase ) ) )
 			return (holder.GameObject, HoldCorrection.ToWorld( HandOffset ), HoldBone);
-		return (holder.GameObject, global::Transform.Zero, null);
+		return (null, global::Transform.Zero, null);
 	}
 
 	protected override void OnPreRender()
@@ -567,6 +732,7 @@ public sealed class EyeWeapon : BaseCombatWeapon, Component.IDamageable.IEvents
 	{
 		base.OnUpdate();
 		if ( PickupModel.IsValid() && PickupModel.Enabled == IsHeld ) PickupModel.Enabled = !IsHeld;
+		if ( npcApplied != HeldByNpc ) ApplyMode();
 		UpdateLoop();
 		UpdateBlockTimer();
 	}

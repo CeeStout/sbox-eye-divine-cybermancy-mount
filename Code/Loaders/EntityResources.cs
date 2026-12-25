@@ -251,6 +251,8 @@ internal static class EntityResources
 	/// <summary>The FGD's name for the weapon ("444 Bear Killer"), or for the weapon it extends ("444 Bear Killer Katana").</summary>
 	static string WeaponTitle( FgdFile fgd, string className )
 	{
+		// The game's own adverts and players call it by its full name; the FGD leaves the number out.
+		if ( className.Equals( "weapon_CROON_HS", StringComparison.OrdinalIgnoreCase ) ) return "CROON HS-10";
 		if ( fgd?.Get( className ) is { Description: { Length: > 0 } exact } ) return exact.Trim();
 		if ( fgd is not null )
 		{

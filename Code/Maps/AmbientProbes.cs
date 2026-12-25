@@ -13,7 +13,7 @@ namespace EyeMount.Maps;
 internal sealed class AmbientProbes
 {
 	/// <summary>Grid cells at most, so big maps get coarser cells rather than a huge texture.</summary>
-	const int MaxCells = 160_000;
+	const int MaxCells = 300_000;
 	const float MinCellSize = 64f;
 
 	/// <summary>Source's cube order (+X -X +Y -Y +Z -Z) for each of the volume's face layers (+X +Y +Z -X -Y -Z).</summary>
@@ -25,13 +25,27 @@ internal sealed class AmbientProbes
 
 	Vector3[] cubes;
 
+	/// <summary>Whether a map has the ambient samples the probes are built from.</summary>
+	public static bool Available( BspFile bsp ) => bsp.Models.Length > 0 && bsp.AmbientSamples.Length > 0 && bsp.LeafAmbient.Length == bsp.Leafs.Length;
+
 	/// <summary>Resample a map's leaf ambient lighting, scaled by the exposure its lightmaps were uploaded with.</summary>
-	public static AmbientProbes Build( BspFile bsp, float exposure )
+	/// <param name="includes">Which of the map's areas to cover: the 3D skybox, often far off, has its own scene.</param>
+	public static AmbientProbes Build( BspFile bsp, float exposure, Func<int, bool> includes )
 	{
-		if ( bsp.Models.Length == 0 || bsp.AmbientSamples.Length == 0 || bsp.LeafAmbient.Length != bsp.Leafs.Length ) return null;
+		if ( !Available( bsp ) ) return null;
 		var world = bsp.Models[0];
-		var mins = world.Mins;
-		var maxs = world.Maxs;
+		// Only as big as the space that can be seen, for the finest grid.
+		var mins = new Vector3( float.MaxValue );
+		var maxs = new Vector3( float.MinValue );
+		foreach ( var leaf in bsp.Leafs )
+		{
+			if ( (leaf.Contents & BspFile.ContentsSolid) != 0 || leaf.Cluster < 0 || !includes( leaf.Area ) ) continue;
+			mins = Vector3.Min( mins, leaf.Mins );
+			maxs = Vector3.Max( maxs, leaf.Maxs );
+		}
+		if ( mins.x > maxs.x ) return null;
+		mins = Vector3.Max( mins, world.Mins );
+		maxs = Vector3.Min( maxs, world.Maxs );
 		var size = maxs - mins;
 		if ( size.x <= 0 || size.y <= 0 || size.z <= 0 ) return null;
 
@@ -95,7 +109,8 @@ internal sealed class AmbientProbes
 	/// The leaf samples only hold light that bounced: Source added each world light's direct light to a model as
 	/// it was drawn, from the lights its leaf could see. Here each point, spot and surface light adds its direct
 	/// light to every cell it reaches with nothing solid in between, with Source's falloff and cone, into the
-	/// faces of the cube that look toward it. The sun and sky are left to the scene's directional light.
+	/// faces of the cube that look toward it. The sun reaches the cells from which the sky is seen in its
+	/// direction. The sky's own light is in the leaf samples.
 	/// </summary>
 	void AddDirectLight( BspFile bsp, Vector3[] cubes, bool[] known, Vector3 mins, float cell, float exposure )
 	{
@@ -104,9 +119,29 @@ internal sealed class AmbientProbes
 		Span<Vector3> axes = [Vector3.Forward, Vector3.Backward, Vector3.Left, Vector3.Right, Vector3.Up, Vector3.Down];
 		foreach ( var light in bsp.WorldLights )
 		{
-			if ( light.Type is not (0 or 1 or 2) ) continue;
+			if ( light.Type is not (0 or 1 or 2 or 3) ) continue;
 			float peak = MathF.Max( light.Intensity.x, MathF.Max( light.Intensity.y, light.Intensity.z ) );
 			if ( peak <= 0 ) continue;
+			if ( light.Type == 3 )
+			{
+				var toSun = -light.Normal;
+				float far = Bounds.Size.Length;
+				bool lit = false;
+				for ( int i = 0; i < known.Length; i++ )
+				{
+					if ( !known[i] ) continue;
+					var p = mins + new Vector3( i % count.x + 0.5f, i / count.x % count.y + 0.5f, i / (count.x * count.y) + 0.5f ) * cell;
+					if ( !bsp.SeesSky( p, p + toSun * far, head ) ) continue;
+					for ( int f = 0; f < 6; f++ )
+					{
+						float d = Vector3.Dot( axes[f], toSun );
+						if ( d > 0 ) cubes[i * 6 + f] += light.Intensity * (exposure * d);
+					}
+					lit = true;
+				}
+				if ( lit ) Lights++;
+				continue;
+			}
 			float range = Range( light, peak );
 			if ( range <= 0 ) continue;
 			// Surface lights sit on their surface: trace from just in front of it.
@@ -127,7 +162,9 @@ internal sealed class AmbientProbes
 						float dist = delta.Length;
 						if ( dist > range || dist < 1 ) continue;
 						var dir = delta / dist; // toward the light
-						float ratio = Falloff( light, dir, dist );
+						// A cell stands for the space around its centre: a light that happens to sit beside the centre
+						// must not light everything in the cell as if it touched it.
+						float ratio = Falloff( light, dir, MathF.Sqrt( dist * dist + cell * cell * 0.25f ) );
 						if ( ratio * peak < LightCutoff ) continue;
 						if ( bsp.LineBlocked( p, origin, head ) ) continue;
 						var color = light.Intensity * (ratio * exposure);

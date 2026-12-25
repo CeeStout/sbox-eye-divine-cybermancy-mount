@@ -92,6 +92,17 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 			else builder.AddBone( boneNames[i], transform.Position, transform.Rotation, parent );
 		}
 
+		// Weapons from outside E.Y.E. hang on their holder's hold_R bone, as the citizen's; characters get one in their
+		// right hand, so an NPC given another game's gun holds it instead of leaving it at its feet.
+		int hand = file.StartsWith( "models/weapons/", StringComparison.OrdinalIgnoreCase ) ? -1
+			: mdl.Bones.FindIndex( b => b.Parent >= 0 && b.Name.EndsWith( "Bip01_R_Hand", StringComparison.OrdinalIgnoreCase ) );
+		Transform? hold = hand < 0 || boneNames.Contains( "hold_R" ) ? null : HandToHold;
+		if ( hold is { } grip )
+		{
+			var transform = modelSpaceBones ? bind[hand].ToWorld( grip ) : grip;
+			builder.AddBone( "hold_R", transform.Position, transform.Rotation, boneNames[hand] );
+		}
+
 		// Materials and skins
 		var familyMaterials = ResolveSkins( mdl );
 		var defaultMaterials = familyMaterials[0];
@@ -158,13 +169,19 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 		AddPhysics( builder, mdl, bind, boneNames, anyMesh ? bounds : null );
 
 		// Animation
-		ModelAnimations.Add( Host, builder, file, mdl, boneNames );
+		ModelAnimations.Add( Host, builder, file, mdl, boneNames, hold );
 
 		builder.WithViewBounds( mdl.View.Size.Length > 0.01f ? mdl.View : bounds );
 		if ( mdl.Hull.Size.Length > 0.01f ) builder.WithHullBounds( mdl.Hull );
 		if ( mdl.EyePosition != Vector3.Zero ) builder.WithEyePosition( mdl.EyePosition );
 		return builder.Create();
 	}
+
+	/// <summary>
+	/// A citizen's hold_R in a Source biped's right hand: half a roll round, as E.Y.E.'s own guns show (see
+	/// WeaponPrefabLoader.BipedHandToHold), and forward from the wrist into the palm (mount default).
+	/// </summary>
+	static readonly Transform HandToHold = new( new Vector3( 3.5f, 1f, 0 ), Rotation.From( 0, 0, 180 ) );
 
 	/// <summary>
 	/// The model's hitboxes, each a box on its bone, tagged with its hit group ("head", "chest", "stomach", "arm",
@@ -350,6 +367,53 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 		return result;
 	}
 
+	/// <summary>Share of a mesh's vertices whose normals face away from it above which none of its normals are trusted.</summary>
+	const float BrokenNormals = 0.1f;
+
+	/// <summary>
+	/// Point normals that contradict the surface they're on the way it faces. A few models hold such normals, most
+	/// of all the Depezador, where over half are well off. Source's lighting barely shows it, but to a physically
+	/// based shader a surface seen from behind its normal reflects everything: the gun turned a flat pale grey.
+	/// </summary>
+	static void RepairNormals( SkinnedVertex[] verts, int[] indices )
+	{
+		var facing = new Vector3[verts.Length];
+		var area = new float[verts.Length];
+		for ( int i = 0; i + 2 < indices.Length; i += 3 )
+		{
+			int a = indices[i], b = indices[i + 1], c = indices[i + 2];
+			if ( (uint)a >= (uint)verts.Length || (uint)b >= (uint)verts.Length || (uint)c >= (uint)verts.Length ) continue;
+			// Source winds front faces clockwise.
+			var cross = Vector3.Cross( verts[c].Position - verts[a].Position, verts[b].Position - verts[a].Position );
+			float size = cross.Length;
+			facing[a] += cross; facing[b] += cross; facing[c] += cross;
+			area[a] += size; area[b] += size; area[c] += size;
+		}
+		// Vertices whose triangles face every way (both sides of a sheet) say nothing about their normals.
+		bool Telling( int i ) => area[i] > 0 && facing[i].Length > area[i] * 0.3f;
+		int used = 0, away = 0;
+		for ( int i = 0; i < verts.Length; i++ )
+		{
+			if ( !Telling( i ) ) continue;
+			used++;
+			if ( Vector3.Dot( facing[i].Normal, verts[i].Normal ) < -0.2f ) away++;
+		}
+		if ( away == 0 ) return;
+		float least = away > used * BrokenNormals ? 0.7f : -0.2f;
+		for ( int i = 0; i < verts.Length; i++ )
+		{
+			if ( !Telling( i ) ) continue;
+			var normal = facing[i].Normal;
+			if ( Vector3.Dot( normal, verts[i].Normal ) >= least ) continue;
+			verts[i].Normal = normal;
+			var tangent = new Vector3( verts[i].Tangent.x, verts[i].Tangent.y, verts[i].Tangent.z );
+			tangent -= normal * Vector3.Dot( tangent, normal );
+			if ( tangent.Length < 0.01f ) tangent = Vector3.Cross( normal, MathF.Abs( normal.z ) < 0.9f ? Vector3.Up : Vector3.Forward );
+			tangent = tangent.Normal;
+			verts[i].Tangent = new Vector4( tangent.x, tangent.y, tangent.z, verts[i].Tangent.w );
+		}
+	}
+
 	static Mesh BuildMesh( StudioVertex[] source, int first, int count, int[] indices, Material material, out BBox bounds )
 	{
 		bounds = default;
@@ -372,6 +436,7 @@ internal sealed class ModelLoader : ResourceLoader<EyeGameMount>
 				BlendWeights = weights,
 			};
 		}
+		RepairNormals( verts, indices );
 		// Bounds of the vertices the triangles use: a mesh's vertex range can hold vertices no triangle draws
 		// (scrab.mdl has some 20 units below its body), which pushed the spawn menu icon off-centre.
 		foreach ( var index in indices )

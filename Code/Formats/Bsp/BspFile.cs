@@ -36,7 +36,11 @@ public readonly record struct BspBrush( int FirstSide, int SideCount, int Conten
 public readonly record struct BspBrushSide( int Plane, int TexInfo, int DispInfo, bool Bevel );
 
 /// <summary>The part of a ddispinfo_t needed to rebuild the surface.</summary>
-public readonly record struct BspDispInfo( Vector3 StartPosition, int FirstVertex, int Power, int Face, int Contents );
+public readonly record struct BspDispInfo( Vector3 StartPosition, int FirstVertex, int Power, int Face, int Contents, uint Flags )
+{
+	/// <summary>Whether players and props collide with it. The flags share a field with an old tessellation setting: the top bit says they are flags.</summary>
+	public bool Solid => (Flags & 0x80000000) == 0 || (Flags & 4) == 0;
+}
 
 public readonly record struct BspDispVertex( Vector3 Offset, float Distance, float Alpha );
 
@@ -199,7 +203,9 @@ public sealed class BspFile
 			// Version 20 keeps leaf ambient lighting in its own lumps: an index per leaf, and 28-byte samples.
 			LeafAmbient = Array( hdr && lumps[51].Length > 0 ? 51 : 52, 4, o => ((int)d.U16( o ), (int)d.U16( o + 2 )) ),
 			AmbientSamples = Array( hdr && lumps[55].Length > 0 ? 55 : 56, 28, o => new BspAmbientSample(
-				[RgbExp( d, o ), RgbExp( d, o + 4 ), RgbExp( d, o + 8 ), RgbExp( d, o + 12 ), RgbExp( d, o + 16 ), RgbExp( d, o + 20 )],
+				// Unlike lightmaps, these are stored in the 0 to 1 range, which leaves RgbExp's division by 255 out:
+				// a sample that sees only sky holds the light_environment's ambient light exactly.
+				[RgbExp( d, o ) * 255, RgbExp( d, o + 4 ) * 255, RgbExp( d, o + 8 ) * 255, RgbExp( d, o + 12 ) * 255, RgbExp( d, o + 16 ) * 255, RgbExp( d, o + 20 ) * 255],
 				new Vector3( d.U8( o + 24 ), d.U8( o + 25 ), d.U8( o + 26 ) ) / 255f ) ),
 			Edges = Array( 12, 4, o => ((int)d.U16( o ), (int)d.U16( o + 2 )) ),
 			SurfEdges = Array( 13, 4, o => d.S32( o ) ),
@@ -208,7 +214,7 @@ public sealed class BspFile
 			LeafBrushes = Array( 17, 2, o => d.U16( o ) ),
 			Brushes = Array( 18, 12, o => new BspBrush( d.S32( o ), d.S32( o + 4 ), d.S32( o + 8 ) ) ),
 			BrushSides = Array( 19, 8, o => new BspBrushSide( d.U16( o ), d.S16( o + 2 ), d.S16( o + 4 ), d.U8( o + 6 ) != 0 ) ),
-			DispInfos = Array( 26, 176, o => new BspDispInfo( d.Vec3( o ), d.S32( o + 12 ), d.S32( o + 20 ), d.U16( o + 36 ), d.S32( o + 32 ) ) ),
+			DispInfos = Array( 26, 176, o => new BspDispInfo( d.Vec3( o ), d.S32( o + 12 ), d.S32( o + 20 ), d.U16( o + 36 ), d.S32( o + 32 ), (uint)d.S32( o + 24 ) ) ),
 			DispVertices = Array( 33, 20, o => new BspDispVertex( d.Vec3( o ), d.F32( o + 12 ), d.F32( o + 16 ) ) ),
 			Cubemaps = Array( 42, 16, o => new BspCubemap( new Vector3( d.S32( o ), d.S32( o + 4 ), d.S32( o + 8 ) ), d.S32( o + 12 ) ) ),
 			Lighting = lumps[lightLump].Length > 0 ? d.Data.AsSpan( lumps[lightLump].Offset, lumps[lightLump].Length ).ToArray() : [],
@@ -433,6 +439,48 @@ public sealed class BspFile
 		return da >= 0
 			? Blocked( n.Front, a, mid, depth + 1 ) || Blocked( n.Back, mid, b, depth + 1 )
 			: Blocked( n.Back, a, mid, depth + 1 ) || Blocked( n.Front, mid, b, depth + 1 );
+	}
+
+	/// <summary>Whether the first solid thing from <paramref name="a"/> toward <paramref name="b"/> is a sky brush.</summary>
+	public bool SeesSky( Vector3 a, Vector3 b, int headNode = 0 ) => FirstSolid( headNode, a, b, 0 ) is { } leaf && IsSky( leaf );
+
+	int? FirstSolid( int node, Vector3 a, Vector3 b, int depth )
+	{
+		if ( depth > 256 ) return null;
+		if ( node < 0 )
+		{
+			int leaf = -node - 1;
+			return (uint)leaf < Leafs.Length && (Leafs[leaf].Contents & ContentsSolid) != 0 ? leaf : null;
+		}
+		if ( node >= Nodes.Length ) return null;
+		var n = Nodes[node];
+		var plane = Planes[n.Plane];
+		float da = Vector3.Dot( plane.Normal, a ) - plane.Distance;
+		float db = Vector3.Dot( plane.Normal, b ) - plane.Distance;
+		if ( da >= 0 && db >= 0 ) return FirstSolid( n.Front, a, b, depth + 1 );
+		if ( da < 0 && db < 0 ) return FirstSolid( n.Back, a, b, depth + 1 );
+		var mid = a + (b - a) * (da / (da - db));
+		return da >= 0
+			? FirstSolid( n.Front, a, mid, depth + 1 ) ?? FirstSolid( n.Back, mid, b, depth + 1 )
+			: FirstSolid( n.Back, a, mid, depth + 1 ) ?? FirstSolid( n.Front, mid, b, depth + 1 );
+	}
+
+	/// <summary>Whether a solid leaf is filled by a brush with a sky side.</summary>
+	bool IsSky( int leaf )
+	{
+		var l = Leafs[leaf];
+		for ( int i = 0; i < l.LeafBrushCount; i++ )
+		{
+			int index = l.FirstLeafBrush + i;
+			if ( index >= LeafBrushes.Length || LeafBrushes[index] >= Brushes.Length ) continue;
+			var brush = Brushes[LeafBrushes[index]];
+			for ( int s = brush.FirstSide; s < brush.FirstSide + brush.SideCount && s < BrushSides.Length; s++ )
+			{
+				int info = BrushSides[s].TexInfo;
+				if ( info >= 0 && info < TexInfo.Length && (TexInfo[info].Flags & (SurfSky | SurfSky2D)) != 0 ) return true;
+			}
+		}
+		return false;
 	}
 
 	/// <summary>Every leaf below a node.</summary>

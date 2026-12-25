@@ -147,11 +147,24 @@ public sealed class EyeNpcAnimator : Component, BaseCombatWeapon.IEvents
 	string[] Stances()
 	{
 		var list = new List<string>();
-		if ( Npc is BaseCombatNpc { Weapon: EyeWeapon { NpcStance: { Length: > 0 } stance } } )
+		if ( Npc is BaseCombatNpc { Weapon: { } weapon } && (weapon is EyeWeapon own ? own.NpcStance : StanceFor( weapon.HoldType )) is { Length: > 0 } stance )
 			list.AddRange( stance.Split( ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries ) );
 		if ( !string.IsNullOrEmpty( DefaultStance ) ) list.Add( DefaultStance );
 		return list.ToArray();
 	}
+
+	/// <summary>The animation set for a weapon from another game, by how a citizen would hold it.</summary>
+	static string StanceFor( string hold )
+	{
+		hold = (hold ?? "").ToLowerInvariant();
+		if ( hold.Contains( "pistol" ) || hold.Contains( "revolver" ) ) return "REVOLVER,GUN";
+		if ( hold.Contains( "shotgun" ) ) return "DEPEZADOR,RIFLE,RIFFLE";
+		if ( hold.Contains( "sniper" ) ) return "SNIPER,RIFLE,RIFFLE";
+		if ( hold.Contains( "smg" ) ) return "HS010,RIFLE,RIFFLE";
+		return hold is "" or "none" ? "" : IsOneHanded( hold ) ? "UNARMED,REVOLVER,GUN" : "RIFLE,RIFFLE";
+	}
+
+	static bool IsOneHanded( string hold ) => hold.Contains( "melee" ) || hold.Contains( "swing" ) || hold.Contains( "punch" ) || hold.Contains( "item" ) || hold.Contains( "grenade" );
 
 	/// <summary>Expand patterns with "{0}" for each stance in order; patterns without it are kept once.</summary>
 	static Func<string[], string[]> Variants( params string[] patterns ) => stances =>

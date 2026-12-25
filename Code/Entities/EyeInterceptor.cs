@@ -73,7 +73,7 @@ public sealed class EyeInterceptor : Component, Component.IDamageable
 
 	bool CanSee( Vector3 from, Vector3 to, GameObject who )
 	{
-		var tr = Scene.Trace.Ray( from, to ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger" ).Run();
+		var tr = Scene.Trace.Ray( from, to ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger", "playerclip", "grate" ).Run();
 		return !tr.Hit || tr.GameObject?.Root == who.Root;
 	}
 
@@ -81,16 +81,16 @@ public sealed class EyeInterceptor : Component, Component.IDamageable
 	const float Clearance = 160;
 
 	SceneTrace Sweep( Vector3 from, Vector3 to ) =>
-		Scene.Trace.Sphere( Clearance, from, to ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger", "player", "npc" );
+		Scene.Trace.Sphere( Clearance, from, to ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger", "player", "npc", "playerclip" );
 
 	/// <summary>The height to fly at over a point: <see cref="Altitude"/> above the floor, kept under any ceiling.</summary>
 	float FlightHeight( Vector3 at )
 	{
 		var floor = Scene.Trace.Ray( at.WithZ( at.z + 64 ), at.WithZ( at.z - 8192 ) )
-			.IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger", "player", "npc" ).Run();
+			.IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger", "player", "npc", "playerclip" ).Run();
 		float ground = floor.Hit ? floor.EndPosition.z : at.z - Altitude;
 		var roof = Scene.Trace.Ray( new Vector3( at.x, at.y, ground + 8 ), new Vector3( at.x, at.y, ground + Altitude * 2 ) )
-			.IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger", "player", "npc" ).Run();
+			.IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger", "player", "npc", "playerclip" ).Run();
 		return roof.Hit ? Math.Min( ground + Altitude, (ground + roof.EndPosition.z) * 0.5f ) : ground + Altitude;
 	}
 
@@ -149,7 +149,7 @@ public sealed class EyeInterceptor : Component, Component.IDamageable
 
 		var spread = Rotation.FromAxis( Vector3.Up, Game.Random.Float( -2, 2 ) ) * Rotation.FromAxis( WorldRotation.Right, Game.Random.Float( -2, 2 ) );
 		var ray = new Ray( from, spread * direction );
-		var tr = Scene.Trace.Ray( ray, Range * 1.5f ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger", "playerclip" ).Run();
+		var tr = Scene.Trace.Ray( ray, Range * 1.5f ).IgnoreGameObjectHierarchy( GameObject ).WithoutTags( "trigger", "playerclip", "grate" ).Run();
 		if ( tr.Hit && tr.GameObject.IsValid() && tr.GameObject.GetComponentInParent<IDamageable>() is { } victim )
 			victim.OnDamage( new DamageInfo( Damage, GameObject, GameObject ) { Position = tr.HitPosition, Shape = tr.Shape } );
 		ShotEffects( from, tr.Hit ? tr.HitPosition : ray.Project( Range ), shotsLeft == BurstLength );
@@ -171,7 +171,7 @@ public sealed class EyeInterceptor : Component, Component.IDamageable
 		if ( Application.IsDedicatedServer ) return;
 		if ( first && FireSound is not null )
 		{
-			fireLoop.Stop();
+			fireLoop?.Stop();
 			fireLoop = Sound.Play( FireSound, from );
 			fireLoop.Parent = GameObject;
 			fireLoop.FollowParent = true;

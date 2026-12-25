@@ -49,7 +49,7 @@ public sealed partial class EyeMapLogic
 		{
 			var dir = new Angles( sun.Keys.GetFloat( "pitch" ), sun.Keys.Angles.yaw, 0 ).ToRotation().Forward;
 			var pos = camera.PointToScreenPixels( camera.WorldPosition - dir * 4096, out var behindSun );
-			if ( !behindSun && !Scene.Trace.Ray( camera.WorldPosition, camera.WorldPosition - dir * 16384 ).WithoutTags( "trigger", "player" ).Run().Hit )
+			if ( !behindSun && !Scene.Trace.Ray( camera.WorldPosition, camera.WorldPosition - dir * 16384 ).WithoutTags( "trigger", "player", "playerclip" ).Run().Hit )
 			{
 				float size = Math.Clamp( sun.Keys.GetFloat( "size", 16 ), 2, 128 );
 				hud.Fill = sun.Tint( "rendercolor" );
@@ -116,7 +116,7 @@ public sealed partial class EyeMapEntity
 		or "point_eyefaction" or "reward_giver" or "point_eyemychapter" or "point_eyeloadmap" or "eye_tuto"
 		or "eye_shopping" or "point_eyesaintdoor" or "point_eyereinforcements" or "point_eyedestinymaster"
 		or "point_eyesuppabonus" or "point_eyestealthmissionreward" or "eye_custmission" or "logic_choreographed_scene"
-		or "info_spawn_streum";
+		or "info_spawn_streum" or "eyepoint_hack";
 
 	void Configure()
 	{
@@ -218,6 +218,14 @@ public sealed partial class EyeMapEntity
 				if ( string.IsNullOrEmpty( page ) ) { pageNumber = 1; page = Keys.Get( "text1" ); }
 				logic.Caption( -2, page, 6, new Vector2( 0.5f, 0.7f ), Color.White );
 				Emit( "OnUsed", who ); return true;
+			case "use" when Kind == "eyepoint_hack":
+				// The game opens its hacking minigame on these; here using one hacks it (mount default).
+				if ( disabled ) return true;
+				disabled = true;
+				if ( GetComponent<Collider>() is { } panel ) panel.Enabled = false;
+				logic.Caption( -2, $"{Keys.Get( "hacktypename" ) ?? "System"} hacked", 4, new Vector2( 0.5f, 0.7f ), Color.White );
+				Emit( "OnHack1", who ); return true;
+			case "changehacklevel": return true;
 			case "use" when Kind == "prop_vgui_equipment": Emit( "OnUsed", who ); return true;
 			case "setparent": Follow( arg ); return true;
 			case "clearparent": follow = null; return true;
